@@ -361,3 +361,189 @@ What exists, what it does, and where SoundWeave is different.
   year={2024}
 }
 ```
+
+---
+
+## 9. Open Pre-trained Models (Weights We Can Clone & Fine-tune)
+
+The preference model in v1 learns from scratch. These pre-trained models give us a massive head start — rich audio embeddings that already understand music structure, mood, genre, and timbre.
+
+### Music Foundation Models
+
+- **MERT (Music Understanding)** — m-a-p/MERT-v1-95M, MERT-v1-330M, MERT-v2-30s, MERT-v2-FullSong
+  [HuggingFace](https://huggingface.co/m-a-p/MERT-v2-30s) | [GitHub](https://github.com/yizhilll/MERT) | [Paper: arXiv:2306.00107](https://arxiv.org/pdf/2306.00107v2)
+  - Self-supervised acoustic music encoder (HuBERT-style masked language modeling)
+  - 95M params (768-dim embeddings) or 330M params (1024-dim)
+  - v2-FullSong handles 30–360 second songs natively
+  - Pre-trained on 160K hours of music
+  - Benchmarked on [MARBLE](https://arxiv.org/pdf/2306.10548) across tagging, genre, key, beat, emotion tasks
+  - Loads with standard HuggingFace Transformers; `device_map="auto"` for CPU or GPU
+  - **Our use:** Replace our 10-dimensional Spotify feature vector with a 768/1024-dim learned embedding. Fine-tune a linear probe on our skip/like/replay signals. The embedding already encodes genre, mood, rhythm, timbre — features Spotify never exposed.
+
+- **LAION CLAP (Audio-Text Alignment)**
+  [HuggingFace](https://huggingface.co/yuhuacheng/clap-musicgen)
+  - Contrastive audio-text model trained on LAION-Audio-630K
+  - Music-specific checkpoint: "music_audioset_epoch_15_esc_90.14"
+  - Maps audio and text descriptions into a shared embedding space
+  - **Our use:** Text-to-music search ("find something that sounds like late-night jazz"), or zero-shot mood classification via text prompts
+
+- **HeartMuLa Family (Music Foundation + Audio-Text)**
+  [Paper: arXiv:2601.10547](https://arxiv.org/pdf/2601.10547)
+  - Open-sourced family including HeartCLAP for audio-text alignment
+  - Enables music tagging and cross-modal retrieval
+  - Weights and evaluation protocols released
+
+- **MOSS-Music-8B-Instruct**
+  [HuggingFace](https://huggingface.co/OpenMOSS-Team/MOSS-Music-8B-Instruct)
+  - 8B parameter music understanding model
+  - Natural language descriptions of mood, genre, instrumentation, production style
+  - Generative captioner — produces text descriptions from audio
+  - **Our use:** Auto-generate rich text descriptions per track for search and browsing
+
+### Essentia Pre-trained Classifiers
+
+[essentia.upf.edu/models.html](https://essentia.upf.edu/models.html) | [Tutorial](https://essentia.upf.edu/tutorial_tensorflow_auto-tagging_classification_embeddings.html)
+
+These run locally via `pip install essentia-tensorflow` (Linux). No GPU required.
+
+| Model | Task | Training Data | Accuracy |
+|-------|------|---------------|----------|
+| MusiCNN-MSD | Auto-tagging (top 50 tags) | Million Song Dataset | varies by tag |
+| mood_happy | Binary mood | MTG annotations | 0.79–0.81 |
+| mood_aggressive | Binary mood | MTG annotations | 0.95–0.96 |
+| mood_sad | Binary mood | MTG annotations | varies |
+| mood_relaxed | Binary mood | MTG annotations | varies |
+| mood_acoustic | Binary mood | MTG annotations | varies |
+| mood_electronic | Binary mood | MTG annotations | varies |
+| mood_party | Binary mood | MTG annotations | varies |
+| genre_tzanetakis | Genre (10 classes) | GTZAN | varies |
+| genre_electronic | Subgenre | Custom | ambient, dnb, house, techno, trance |
+| Discogs-EffNet | Multi-label genre+style | Discogs | used by third-party taggers |
+| MAEST | Transformer auto-tagger | Discogs | 5s–30s input variants |
+
+**License caveat:** MTG's SVM models are CC BY-NC-ND 4.0; some TF models are CC BY-NC-SA. Check each model's README.
+
+### Key Embedding Strategy for SoundWeave v2
+
+**Current (v1):** 10 Spotify audio features → 10-dim preference vector → online SGD
+
+**Proposed (v2):** Three-layer feature architecture:
+1. **Low-level (Essentia):** ~127 descriptors — BPM, key, MFCCs, spectral centroid, spectral contrast, onset rate, dynamic complexity, etc. Computed locally per track. No GPU needed.
+2. **Mid-level (Essentia TF models):** Mood labels (happy/sad/aggressive/relaxed), genre tags, danceability score. Pre-trained classifiers, no fine-tuning needed.
+3. **High-level (MERT embeddings):** 768-dim dense representation of musical structure, timbre, rhythm. Fine-tune a projection head on our skip/like/replay data.
+
+The preference model then learns weights over all three levels, with the MERT embedding giving it access to musical concepts that individual features can't capture.
+
+---
+
+## 10. Richer Track Metrics (Beyond Spotify's 10 Features)
+
+Spotify gave us: danceability, energy, loudness, speechiness, acousticness, instrumentalness, liveness, valence, tempo, popularity.
+
+Here's what we can extract locally that Spotify never exposed:
+
+### From Essentia (~127 descriptors)
+
+**Spectral:**
+- Spectral centroid (brightness)
+- Spectral contrast (peak-valley difference per band)
+- Spectral complexity
+- Spectral rolloff
+- Spectral flux (rate of change)
+- ERB band energies (perceptual frequency bands)
+- MFCCs (13 coefficients — timbral fingerprint)
+- Gammatone cepstral coefficients
+
+**Rhythm:**
+- Onset rate (attacks per second)
+- Beat histogram (rhythmic pattern)
+- BPM histogram (tempo stability)
+- Beat loudness
+- Danceability (Essentia's own algorithm)
+
+**Tonal:**
+- Key + mode + strength (confidence)
+- Chroma features (12-dim pitch class profile)
+- HPCP (harmonic pitch class profile)
+- Tuning frequency
+- Dissonance
+
+**Dynamics:**
+- Dynamic complexity (variation in loudness)
+- Loudness (EBU R128)
+- Average loudness
+- Loudness range
+
+**High-level:**
+- Mood classifiers (happy, sad, aggressive, relaxed, acoustic, electronic, party)
+- Genre classifiers
+- Voice/instrumental ratio
+- Tonal/atonal ratio
+- Gender of vocalist (if applicable)
+
+### From MERT Embeddings (768-dim)
+
+A single forward pass through MERT-v1-95M gives a 768-dimensional embedding that encodes:
+- Timbral texture (what instruments, production style)
+- Rhythmic structure (groove, swing, complexity)
+- Harmonic language (jazz chords vs power chords vs ambient drones)
+- Temporal structure (verse-chorus vs through-composed)
+- "Vibe" — the holistic quality that makes two songs feel similar even with different genre labels
+
+### From MusicBrainz (via ISRC lookup)
+
+Your Exportify CSVs may contain ISRCs. MusicBrainz accepts ISRC lookups at `/isrc/<isrc>` and returns:
+- MusicBrainz Recording ID (links to AcousticBrainz data dumps if available)
+- Artist credits, release info, work relationships
+- Tags (community-contributed genre/mood/instrument labels)
+- Relationships (samples, covers, remixes, live versions)
+
+**Normalize ISRCs to uppercase before querying** — Spotify sometimes returns lowercase.
+
+### From DISCO-10M (10M+ tracks, NeurIPS 2023)
+
+[Paper: arXiv:2306.13512](https://arxiv.org/pdf/2306.13512)
+- Pre-computed CLAP embeddings for ~10M tracks
+- Spotify metadata (track name, preview URL, release date)
+- YouTube cross-references
+- Multi-stage quality filtering
+- **Limitation:** Audio not hosted directly; must download from YouTube/Spotify previews
+- **Our use:** Cross-reference our library against DISCO-10M for pre-computed CLAP embeddings, avoiding local computation for tracks that match
+
+### From AcousticBrainz Data Dump (CC0, Public Domain)
+
+[AcousticBrainz Genre Dataset](https://mtg.github.io/acousticbrainz-genre-dataset/)
+- Full dump available (~30GB compressed, 83GB JSON)
+- ~2.5M tracks with both low-level (~120 descriptors) and high-level (mood, genre, instrument detection) features
+- Organized by MusicBrainz Recording ID
+- Collection stopped in 2022, but dump is still downloadable
+- **Our use:** Lookup by MBID for tracks that match — free features without running extraction
+
+---
+
+## 11. What We Still Need
+
+### Have (irreplaceable)
+- [x] 7,524 liked tracks with Spotify audio features (API is dead — this data can't be regenerated)
+- [x] 1,418 saved album tracks (discovery pool)
+- [x] 517 historical skip/play events from Spotify telemetry
+- [x] Camelot wheel transition math
+- [x] Online preference model with auditable weights
+- [x] Web UI with real-time weight visualization
+
+### Waiting on
+- [ ] **Spotify extended data export** — StreamingHistory with full play counts, timestamps, ms_played
+- [ ] **Local audio files** — needed for Essentia/MERT feature extraction (currently only metadata)
+
+### Can pull now
+- [ ] **AcousticBrainz data dump** — cross-reference via ISRC → MBID for ~120 descriptors per matched track
+- [ ] **MERT-v1-95M weights** — `pip install transformers` + download from HuggingFace (~380MB)
+- [ ] **Essentia + TF models** — `pip install essentia-tensorflow` + download classifiers (~50MB total)
+- [ ] **MTG-Jamendo dataset** — 55K tracks with 195 tags (genre/mood/instrument) for validation
+- [ ] **FMA dataset** — 106K tracks with full audio + features (CC BY 4.0) for benchmarking
+
+### Research papers to implement
+- [ ] Thompson sampling (replace ε-greedy exploration)
+- [ ] Contrastive learning on skipped tracks (Seshadri RecSys '24)
+- [ ] Session-aware sequencing (Brost WWW '19)
+- [ ] Psychoacoustic key compatibility (graded consonance, not binary Camelot)
