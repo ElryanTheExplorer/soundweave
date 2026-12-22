@@ -1,15 +1,22 @@
 import os
+import logging
 from pathlib import Path
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, FileResponse
 from pydantic import BaseModel
 from typing import Optional
 
-from .db import init_db, ingest_csv, ingest_skip_history, get_db, DB_PATH
+from .db import (
+    init_db, ingest_csv, ingest_skip_history, ingest_streaming_history,
+    get_db, get_play_counts, get_time_patterns, DB_PATH,
+)
 from .engine import FlowEngine
 
-app = FastAPI(title="SoundWeave")
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger(__name__)
+
+app = FastAPI(title="SoundWeave", version="2.0")
 engine: FlowEngine = None
 current_track: dict = None
 
@@ -19,10 +26,16 @@ class EventRequest(BaseModel):
     event_type: str
     position_ms: Optional[int] = None
     duration_ms: Optional[int] = None
+    context: Optional[dict] = None
 
 
 class EnergyRequest(BaseModel):
     slope: float
+
+
+class IngestRequest(BaseModel):
+    path: str
+    type: str  # 'liked', 'saved_albums', 'skip_history', 'streaming_history'
 
 
 @app.on_event("startup")
@@ -33,23 +46,33 @@ def startup():
     engine = FlowEngine()
     engine.model.compute_stats()
     engine.model.save_state()
+    log.info("SoundWeave v2 started — Thompson sampling, session-aware")
 
 
 @app.post("/api/ingest")
-def ingest_data(liked_csv: str = "", saved_csv: str = "", skip_json: str = ""):
+def ingest_data(req: IngestRequest):
+    if not os.path.exists(req.path):
+        raise HTTPException(404, f"File not found: {req.path}")
+
     conn = init_db()
     result = {}
-    if liked_csv and os.path.exists(liked_csv):
-        ins, skip = ingest_csv(conn, liked_csv, "liked")
-        result["liked"] = {"inserted": ins, "skipped": skip}
-    if saved_csv and os.path.exists(saved_csv):
-        ins, skip = ingest_csv(conn, saved_csv, "saved_album")
-        result["saved_albums"] = {"inserted": ins, "skipped": skip}
-    if skip_json and os.path.exists(skip_json):
-        imported = ingest_skip_history(conn, skip_json)
-        result["skip_history"] = {"imported": imported}
-    conn.close()
 
+    if req.type == "liked":
+        ins, skip = ingest_csv(conn, req.path, "liked")
+        result = {"inserted": ins, "skipped": skip}
+    elif req.type == "saved_albums":
+        ins, skip = ingest_csv(conn, req.path, "saved_album")
+        result = {"inserted": ins, "skipped": skip}
+    elif req.type == "skip_history":
+        imported = ingest_skip_history(conn, req.path)
+        result = {"imported": imported}
+    elif req.type == "streaming_history":
+        imported, events = ingest_streaming_history(conn, req.path)
+        result = {"imported": imported, "events_created": events}
+    else:
+        raise HTTPException(400, f"Unknown type: {req.type}")
+
+    conn.close()
     engine.model.compute_stats()
     engine.model.save_state()
     return result
@@ -61,11 +84,28 @@ def stats():
     liked = conn.execute("SELECT COUNT(*) as n FROM tracks WHERE source = 'liked'").fetchone()["n"]
     saved = conn.execute("SELECT COUNT(*) as n FROM tracks WHERE source = 'saved_album'").fetchone()["n"]
     events = conn.execute("SELECT COUNT(*) as n FROM events").fetchone()["n"]
+    analyzed = conn.execute("SELECT COUNT(*) as n FROM tracks WHERE analysis_status = 'analyzed'").fetchone()["n"]
+
+    streaming = 0
+    try:
+        streaming = conn.execute("SELECT COUNT(*) as n FROM streaming_history").fetchone()["n"]
+    except Exception:
+        pass
+
+    sessions = 0
+    try:
+        sessions = conn.execute("SELECT COUNT(*) as n FROM sessions").fetchone()["n"]
+    except Exception:
+        pass
+
     conn.close()
     return {
         "liked_tracks": liked,
         "saved_album_tracks": saved,
         "total_events": events,
+        "streaming_history": streaming,
+        "analyzed_tracks": analyzed,
+        "sessions": sessions,
         "model": engine.get_model_state(),
     }
 
@@ -86,7 +126,8 @@ def get_queue(n: int = 5):
 @app.post("/api/event")
 def record_event(req: EventRequest):
     engine.record_event(
-        req.track_uri, req.event_type, req.position_ms, req.duration_ms
+        req.track_uri, req.event_type,
+        req.position_ms, req.duration_ms, req.context,
     )
     return {
         "recorded": req.event_type,
@@ -105,6 +146,11 @@ def model_state():
     return engine.get_model_state()
 
 
+@app.get("/api/exploration")
+def exploration_stats():
+    return engine.model.get_exploration_stats()
+
+
 @app.get("/api/explain/{track_uri:path}")
 def explain_track(track_uri: str):
     conn = get_db()
@@ -114,8 +160,14 @@ def explain_track(track_uri: str):
         raise HTTPException(404, "Track not found")
     track = dict(track)
     score = engine.model.score_track(track)
+    sampled = engine.model.sample_score(track)
     contributions = engine.model.explain_score(track)
-    return {"track": track, "score": score, "contributions": contributions}
+    return {
+        "track": track,
+        "score_exploit": score,
+        "score_sampled": sampled,
+        "contributions": contributions,
+    }
 
 
 @app.get("/api/search")
@@ -140,6 +192,49 @@ def event_history(limit: int = 50):
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+@app.get("/api/play-counts")
+def play_counts(limit: int = 50):
+    conn = get_db()
+    counts = get_play_counts(conn)
+    conn.close()
+    return counts[:limit]
+
+
+@app.get("/api/time-patterns")
+def time_patterns():
+    conn = get_db()
+    patterns = get_time_patterns(conn)
+    conn.close()
+    return patterns
+
+
+@app.get("/api/sessions")
+def list_sessions(limit: int = 20):
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT * FROM sessions ORDER BY started_at DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/analyze")
+def trigger_analysis(background_tasks: BackgroundTasks, limit: int = 10):
+    """Trigger background audio analysis for tracks with local files."""
+    from .analyze import analyze_library
+    background_tasks.add_task(analyze_library, limit=limit)
+    return {"status": "started", "limit": limit}
+
+
+@app.post("/api/musicbrainz/enrich")
+def trigger_musicbrainz(background_tasks: BackgroundTasks, limit: int = 100):
+    """Trigger background MusicBrainz ISRC lookup."""
+    from .musicbrainz import enrich_library
+    background_tasks.add_task(enrich_library, limit=limit)
+    return {"status": "started", "limit": limit}
 
 
 @app.get("/api/audio/{track_uri:path}")

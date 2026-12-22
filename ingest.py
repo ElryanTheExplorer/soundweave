@@ -1,44 +1,91 @@
 #!/usr/bin/env python3
-"""Ingest Spotify CSVs and skip history into SoundWeave database."""
+"""SoundWeave ingestion CLI.
+
+Usage:
+  python ingest.py --liked ~/Downloads/Liked_Songs.csv
+  python ingest.py --saved-albums ~/Downloads/Saved_Albums.csv
+  python ingest.py --skip-history ~/path/to/ContextPlayerCommandEvent.json
+  python ingest.py --streaming-history ~/path/to/StreamingHistory_music_0.json
+  python ingest.py --streaming-history-dir ~/Downloads/my_spotify_data/
+  python ingest.py --musicbrainz --limit 100
+  python ingest.py --analyze --limit 10
+"""
+
+import argparse
 import sys
 import os
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from soundweave.db import init_db, ingest_csv, ingest_skip_history, get_db
+from soundweave.db import init_db, ingest_csv, ingest_skip_history, ingest_streaming_history
 from soundweave.preference import PreferenceModel
-
-LIKED_CSV = os.path.expanduser("~/Downloads/Liked_Songs.csv")
-SAVED_CSV = os.path.expanduser("~/Downloads/Saved_Albums.csv")
-
-SKIP_JSON_CANDIDATES = [
-    "/tmp/claude-1000/s/990938165159/scratchpad/spotify-check/ContextPlayerCommandEvent.json",
-    os.path.expanduser("~/Downloads/ContextPlayerCommandEvent.json"),
-]
 
 
 def main():
+    parser = argparse.ArgumentParser(description="SoundWeave data ingestion")
+    parser.add_argument("--liked", help="Path to Liked Songs CSV (Exportify)")
+    parser.add_argument("--saved-albums", help="Path to Saved Albums CSV")
+    parser.add_argument("--skip-history", help="Path to ContextPlayerCommandEvent.json")
+    parser.add_argument("--streaming-history", help="Path to a StreamingHistory_*.json file")
+    parser.add_argument("--streaming-history-dir", help="Directory with StreamingHistory_*.json files")
+    parser.add_argument("--musicbrainz", action="store_true", help="Run MusicBrainz ISRC lookup")
+    parser.add_argument("--analyze", action="store_true", help="Run local audio analysis")
+    parser.add_argument("--limit", type=int, default=None, help="Limit items to process")
+    parser.add_argument("--auto", action="store_true", help="Auto-detect files in ~/Downloads")
+    args = parser.parse_args()
+
     conn = init_db()
 
-    if os.path.exists(LIKED_CSV):
-        inserted, skipped = ingest_csv(conn, LIKED_CSV, "liked")
-        print(f"Liked Songs: {inserted} inserted, {skipped} skipped")
-    else:
-        print(f"Liked Songs CSV not found at {LIKED_CSV}")
+    # auto mode: detect common file locations
+    if args.auto or (not any([args.liked, args.saved_albums, args.skip_history,
+                               args.streaming_history, args.streaming_history_dir,
+                               args.musicbrainz, args.analyze])):
+        downloads = Path.home() / "Downloads"
+        liked = downloads / "Liked_Songs.csv"
+        saved = downloads / "Saved_Albums.csv"
+        if liked.exists():
+            args.liked = str(liked)
+        if saved.exists():
+            args.saved_albums = str(saved)
 
-    if os.path.exists(SAVED_CSV):
-        inserted, skipped = ingest_csv(conn, SAVED_CSV, "saved_album")
-        print(f"Saved Albums: {inserted} inserted, {skipped} skipped")
-    else:
-        print(f"Saved Albums CSV not found at {SAVED_CSV}")
+    if args.liked:
+        print(f"Ingesting liked songs from {args.liked}...")
+        inserted, skipped = ingest_csv(conn, args.liked, "liked")
+        print(f"  Inserted: {inserted}, Skipped: {skipped}")
 
-    for path in SKIP_JSON_CANDIDATES:
-        if os.path.exists(path):
-            imported = ingest_skip_history(conn, path)
-            print(f"Skip history: {imported} events imported from {path}")
-            break
-    else:
-        print("No skip history JSON found")
+    if args.saved_albums:
+        print(f"Ingesting saved albums from {args.saved_albums}...")
+        inserted, skipped = ingest_csv(conn, args.saved_albums, "saved_album")
+        print(f"  Inserted: {inserted}, Skipped: {skipped}")
+
+    if args.skip_history:
+        print(f"Ingesting skip history from {args.skip_history}...")
+        imported = ingest_skip_history(conn, args.skip_history)
+        print(f"  Imported: {imported} events")
+
+    if args.streaming_history:
+        print(f"Ingesting streaming history from {args.streaming_history}...")
+        imported, events = ingest_streaming_history(conn, args.streaming_history)
+        print(f"  Imported: {imported} entries, Created: {events} events")
+
+    if args.streaming_history_dir:
+        d = Path(args.streaming_history_dir)
+        files = sorted(d.glob("**/StreamingHistory_music_*.json"))
+        if not files:
+            files = sorted(d.glob("**/StreamingHistory*.json"))
+        if not files:
+            print(f"No StreamingHistory files found in {d}")
+        else:
+            total_imported = 0
+            total_events = 0
+            for f in files:
+                print(f"  {f.name}...")
+                imported, events = ingest_streaming_history(conn, str(f))
+                total_imported += imported
+                total_events += events
+                print(f"    {imported} entries, {events} events")
+            print(f"  Total: {total_imported} entries, {total_events} events")
 
     liked = conn.execute("SELECT COUNT(*) as n FROM tracks WHERE source = 'liked'").fetchone()["n"]
     saved = conn.execute("SELECT COUNT(*) as n FROM tracks WHERE source = 'saved_album'").fetchone()["n"]
@@ -51,6 +98,18 @@ def main():
     model.compute_stats()
     model.save_state()
     print("Model stats computed and saved")
+
+    if args.musicbrainz:
+        from soundweave.musicbrainz import enrich_library
+        print(f"\nRunning MusicBrainz ISRC lookup (limit={args.limit or 'all'})...")
+        result = enrich_library(limit=args.limit)
+        print(f"  Matched: {result['matched']}/{result['total']}, Skipped: {result['skipped']}")
+
+    if args.analyze:
+        from soundweave.analyze import analyze_library
+        print(f"\nRunning audio analysis (limit={args.limit or 'all'})...")
+        result = analyze_library(limit=args.limit)
+        print(f"  Analyzed: {result['analyzed']}/{result['total']}, Failed: {result['failed']}")
 
 
 if __name__ == "__main__":

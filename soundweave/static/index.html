@@ -6,10 +6,6 @@
 <title>SoundWeave</title>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
 <style>
-/* SoundWeave — local-first music engine
-   palette: void + shimmer teal/rose, mono UI, Inter body
-   layout: two-column, now-playing left, intelligence right */
-
 :root {
   --void: #07070C;
   --void-surface: #0D0D14;
@@ -103,7 +99,6 @@ main {
   margin-bottom: 12px;
 }
 
-/* Now Playing */
 .now-playing {
   display: flex;
   flex-direction: column;
@@ -138,7 +133,7 @@ main {
 
 .track-meta {
   display: flex;
-  gap: 12px;
+  gap: 8px;
   margin-top: 12px;
   flex-wrap: wrap;
 }
@@ -154,6 +149,7 @@ main {
 }
 
 .meta-chip .label { color: var(--bone-muted); margin-right: 4px; }
+.meta-chip.mood { border-color: rgba(139, 122, 191, 0.3); color: var(--shimmer-violet); }
 
 .controls {
   display: flex;
@@ -191,7 +187,6 @@ main {
 .btn-next { color: var(--shimmer-teal); border-color: rgba(90, 186, 167, 0.3); }
 .btn-next:hover { background: rgba(90, 186, 167, 0.1); }
 
-/* Energy slope control */
 .energy-control {
   display: flex;
   align-items: center;
@@ -212,7 +207,6 @@ main {
   text-align: right;
 }
 
-/* Queue */
 .queue-list { display: flex; flex-direction: column; gap: 6px; }
 
 .queue-item {
@@ -246,10 +240,7 @@ main {
   text-overflow: ellipsis;
 }
 
-.queue-artist {
-  font-size: 11px;
-  color: var(--bone-muted);
-}
+.queue-artist { font-size: 11px; color: var(--bone-muted); }
 
 .queue-score {
   font-family: var(--font-mono);
@@ -257,7 +248,6 @@ main {
   color: var(--shimmer-teal);
 }
 
-/* Intelligence panel */
 .intel-panel { display: flex; flex-direction: column; gap: 20px; }
 
 .explanation-card {
@@ -296,7 +286,6 @@ main {
 .score-item .name { color: var(--bone-soft); }
 .score-item .val { font-family: var(--font-mono); font-size: 11px; }
 
-/* Feature weight bars */
 .weight-bar-row {
   display: flex;
   align-items: center;
@@ -337,7 +326,30 @@ main {
   min-width: 50px;
 }
 
-/* Event log */
+/* uncertainty indicator */
+.uncertainty-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-left: 4px;
+}
+
+/* exploration badge */
+.exploration-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.exploration-badge.high { background: rgba(139, 122, 191, 0.2); color: var(--shimmer-violet); }
+.exploration-badge.medium { background: rgba(90, 186, 167, 0.2); color: var(--shimmer-teal); }
+.exploration-badge.low { background: rgba(196, 162, 101, 0.2); color: var(--shimmer-gold); }
+
 .event-item {
   display: flex;
   align-items: center;
@@ -373,9 +385,8 @@ main {
   text-align: center;
 }
 
-.flash {
-  animation: flash-green 0.6s ease;
-}
+.flash { animation: flash-green 0.6s ease; }
+.flash-neg { animation: flash-red 0.6s ease; }
 
 @keyframes flash-green {
   0% { box-shadow: 0 0 0 0 rgba(61, 220, 132, 0.4); }
@@ -389,17 +400,32 @@ main {
   100% { box-shadow: 0 0 0 0 transparent; }
 }
 
-.flash-neg { animation: flash-red 0.6s ease; }
+.session-info {
+  display: flex;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--bone-muted);
+  padding: 8px 12px;
+  background: var(--void-surface);
+  border: 1px solid var(--void-border);
+  border-radius: 6px;
+  align-items: center;
+}
+
+.session-info .label { color: var(--bone-muted); }
+.session-info .val { color: var(--shimmer-teal); }
 </style>
 </head>
 <body>
 
 <header>
-  <div class="logo">SoundWeave <span>/ flow engine v1</span></div>
+  <div class="logo">SoundWeave <span>/ flow engine v2</span></div>
   <div class="stats-bar">
     <span>tracks <span class="val" id="stat-tracks">0</span></span>
     <span>events <span class="val" id="stat-events">0</span></span>
     <span>interactions <span class="val" id="stat-interactions">0</span></span>
+    <span id="exploration-indicator"></span>
   </div>
 </header>
 
@@ -435,6 +461,15 @@ main {
       </div>
 
       <div>
+        <div class="section-label">Session</div>
+        <div class="session-info" id="session-info">
+          <span><span class="label">track </span><span class="val" id="session-track">0</span></span>
+          <span><span class="label">session </span><span class="val" id="session-id">-</span></span>
+          <span><span class="label">method </span><span class="val" id="pick-method">-</span></span>
+        </div>
+      </div>
+
+      <div>
         <div class="section-label">Queue</div>
         <div class="queue-list" id="queue-list">
           <div class="empty-state">Loading queue...</div>
@@ -453,7 +488,7 @@ main {
     </div>
 
     <div>
-      <div class="section-label">Learned Weights</div>
+      <div class="section-label">Learned Weights <span id="uncertainty-summary" style="font-size:10px;color:var(--bone-muted);text-transform:none;letter-spacing:normal"></span></div>
       <div class="explanation-card" id="weights-card">
         <h3>Feature Preferences</h3>
         <div id="weights-bars"></div>
@@ -509,25 +544,55 @@ function renderTrack() {
     { label: 'Dance', value: (currentTrack.danceability * 100).toFixed(0) + '%' },
     { label: 'Source', value: currentTrack.source === 'liked' ? 'Liked' : 'Discovery' },
   ];
-  meta.innerHTML = chips.map(c =>
+
+  let html = chips.map(c =>
     `<span class="meta-chip"><span class="label">${c.label}</span>${c.value}</span>`
   ).join('');
+
+  // mood tags if available
+  if (currentTrack.mood_tags) {
+    try {
+      const moods = JSON.parse(currentTrack.mood_tags);
+      const topMoods = Object.entries(moods)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .filter(([, v]) => v > 0.5);
+      topMoods.forEach(([mood]) => {
+        html += `<span class="meta-chip mood">${mood}</span>`;
+      });
+    } catch (e) {}
+  }
+
+  meta.innerHTML = html;
 }
 
 function renderExplanation() {
   if (!currentExplanation) return;
   const sb = document.getElementById('score-breakdown');
 
-  if (currentExplanation.method === 'exploration') {
-    sb.innerHTML = '<div class="score-item" style="grid-column:1/-1"><span class="name">Exploration pick</span><span class="val" style="color:var(--shimmer-violet)">random</span></div>';
-    return;
+  // update session info
+  document.getElementById('session-track').textContent = currentExplanation.session_track || 0;
+  document.getElementById('session-id').textContent = '#' + (currentExplanation.exploration?.interactions || 0);
+  document.getElementById('pick-method').textContent = currentExplanation.method || '-';
+
+  // exploration badge
+  const expl = currentExplanation.exploration;
+  if (expl) {
+    const level = expl.exploration_level;
+    document.getElementById('exploration-indicator').innerHTML =
+      `<span class="exploration-badge ${level}">${level} exploration</span>`;
   }
 
   const items = [
     { name: 'Combined', val: currentExplanation.combined, color: 'var(--shimmer-teal)' },
-    { name: 'Preference', val: currentExplanation.preference, color: 'var(--bone)' },
+    { name: 'Preference (sampled)', val: currentExplanation.preference, color: 'var(--shimmer-violet)' },
+    { name: 'Preference (exploit)', val: currentExplanation.preference_exploit, color: 'var(--bone)' },
     { name: 'Transition', val: currentExplanation.transition, color: 'var(--shimmer-gold)' },
   ];
+
+  if (currentExplanation.fatigue > 0) {
+    items.push({ name: 'Fatigue', val: -currentExplanation.fatigue, color: 'var(--shimmer-rose)' });
+  }
 
   const td = currentExplanation.transition_detail || {};
   for (const [k, v] of Object.entries(td)) {
@@ -535,8 +600,9 @@ function renderExplanation() {
   }
 
   sb.innerHTML = items.map(i => {
-    const pct = (i.val * 100).toFixed(0);
-    return `<div class="score-item"><span class="name">${i.name}</span><span class="val" style="color:${i.color}">${pct}%</span></div>`;
+    const pct = (Math.abs(i.val) * 100).toFixed(0);
+    const sign = i.val < 0 ? '-' : '';
+    return `<div class="score-item"><span class="name">${i.name}</span><span class="val" style="color:${i.color}">${sign}${pct}%</span></div>`;
   }).join('');
 
   renderContributions();
@@ -558,9 +624,11 @@ function renderContributions() {
     const isPos = v.contribution >= 0;
     const color = isPos ? 'var(--positive)' : 'var(--negative)';
     const left = isPos ? '50%' : (50 - pct) + '%';
+    const unc = v.uncertainty || 0;
+    const uncColor = unc > 0.7 ? 'var(--shimmer-violet)' : unc > 0.4 ? 'var(--shimmer-teal)' : 'var(--shimmer-gold)';
 
     return `<div class="weight-bar-row">
-      <span class="weight-bar-label">${name}</span>
+      <span class="weight-bar-label">${name}<span class="uncertainty-dot" style="background:${uncColor}" title="uncertainty: ${unc.toFixed(2)}"></span></span>
       <div class="weight-bar-track">
         <div style="position:absolute;left:50%;top:0;width:1px;height:100%;background:var(--void-border)"></div>
         <div class="weight-bar-fill" style="left:${left};width:${pct}%;background:${color}"></div>
@@ -575,6 +643,13 @@ async function renderWeights() {
   const container = document.getElementById('weights-bars');
   const weights = state.weights || [];
 
+  // uncertainty summary
+  const expl = state.exploration;
+  if (expl) {
+    document.getElementById('uncertainty-summary').textContent =
+      `(avg uncertainty: ${expl.avg_uncertainty.toFixed(2)})`;
+  }
+
   if (weights.length === 0 || weights.every(w => w.weight === 0)) {
     container.innerHTML = '<div class="empty-state">No interactions yet — skip and like tracks to train</div>';
     return;
@@ -587,12 +662,16 @@ async function renderWeights() {
     const isPos = w.weight >= 0;
     const color = isPos ? 'var(--positive)' : 'var(--negative)';
     const left = isPos ? '50%' : (50 - pct) + '%';
+    const unc = w.uncertainty || 1;
+    const uncWidth = Math.min(unc * 30, 50);
+    const uncColor = unc > 0.7 ? 'var(--shimmer-violet)' : unc > 0.4 ? 'var(--shimmer-teal)' : 'var(--shimmer-gold)';
 
     return `<div class="weight-bar-row">
-      <span class="weight-bar-label">${w.feature}</span>
+      <span class="weight-bar-label">${w.feature}<span class="uncertainty-dot" style="background:${uncColor}" title="σ=${unc.toFixed(2)}"></span></span>
       <div class="weight-bar-track">
         <div style="position:absolute;left:50%;top:0;width:1px;height:100%;background:var(--void-border)"></div>
         <div class="weight-bar-fill" style="left:${left};width:${pct}%;background:${color}"></div>
+        <div style="position:absolute;left:${50 - uncWidth/2}%;top:-1px;width:${uncWidth}%;height:8px;border:1px solid ${uncColor};border-radius:4px;opacity:0.3" title="uncertainty range"></div>
       </div>
       <span class="weight-bar-value">${w.weight > 0 ? '+' : ''}${w.weight.toFixed(4)}</span>
     </div>`;
@@ -611,6 +690,7 @@ async function loadQueue() {
   container.innerHTML = queue.map((item, i) => {
     const t = item.track;
     const score = item.explanation?.combined || 0;
+    const method = item.explanation?.method || '';
     return `<div class="queue-item">
       <span class="queue-rank">${i + 1}</span>
       <div class="queue-info">
@@ -689,7 +769,6 @@ async function setEnergy(val) {
   });
 }
 
-// Init
 loadNext();
 renderWeights();
 loadHistory();

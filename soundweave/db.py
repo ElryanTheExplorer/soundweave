@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     record_label TEXT,
     source TEXT NOT NULL,  -- 'liked' or 'saved_album'
 
-    -- audio features
+    -- spotify audio features (from CSV export, now irreplaceable)
     danceability REAL,
     energy REAL,
     key INTEGER,
@@ -60,7 +60,20 @@ CREATE TABLE IF NOT EXISTS tracks (
     local_path TEXT,
 
     -- preference model
-    weight REAL DEFAULT 0.0
+    weight REAL DEFAULT 0.0,
+
+    -- v2: essentia features (JSON blob, ~127 descriptors)
+    essentia_features TEXT,
+    -- v2: mood/genre tags from classifiers (JSON blob)
+    mood_tags TEXT,
+    genre_tags TEXT,
+    -- v2: MERT embedding (stored as base64-encoded float32 array)
+    mert_embedding BLOB,
+    -- v2: MusicBrainz recording ID
+    musicbrainz_id TEXT,
+    -- v2: analysis status
+    analysis_status TEXT DEFAULT 'pending',  -- 'pending', 'analyzed', 'no_audio', 'failed'
+    analyzed_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -71,7 +84,39 @@ CREATE TABLE IF NOT EXISTS events (
     position_ms INTEGER,      -- where in the track the event happened
     duration_ms INTEGER,
     context TEXT,              -- json blob for extensibility (hr, chat_mood, etc.)
-    FOREIGN KEY (track_uri) REFERENCES tracks(uri)
+    session_id INTEGER,        -- v2: link to listening session
+    FOREIGN KEY (track_uri) REFERENCES tracks(uri),
+    FOREIGN KEY (session_id) REFERENCES sessions(id)
+);
+
+-- v2: listening sessions for session-aware sequencing (Brost WWW'19)
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    track_count INTEGER DEFAULT 0,
+    energy_target REAL DEFAULT 0.0,
+    context TEXT  -- json blob: time_of_day, day_of_week, etc.
+);
+
+-- v2: streaming history from Spotify extended export
+CREATE TABLE IF NOT EXISTS streaming_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    track_name TEXT,
+    artist_name TEXT,
+    album_name TEXT,
+    ms_played INTEGER,
+    track_uri TEXT,
+    reason_start TEXT,
+    reason_end TEXT,
+    shuffle INTEGER,
+    skipped INTEGER,
+    platform TEXT,
+    -- derived
+    play_ratio REAL,  -- ms_played / track_duration
+    matched_uri TEXT,  -- matched to tracks table uri
+    FOREIGN KEY (matched_uri) REFERENCES tracks(uri)
 );
 
 CREATE TABLE IF NOT EXISTS model_state (
@@ -81,8 +126,25 @@ CREATE TABLE IF NOT EXISTS model_state (
 
 CREATE INDEX IF NOT EXISTS idx_events_track ON events(track_uri);
 CREATE INDEX IF NOT EXISTS idx_events_time ON events(timestamp);
+CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id);
 CREATE INDEX IF NOT EXISTS idx_tracks_source ON tracks(source);
+CREATE INDEX IF NOT EXISTS idx_tracks_isrc ON tracks(isrc);
+CREATE INDEX IF NOT EXISTS idx_tracks_analysis ON tracks(analysis_status);
+CREATE INDEX IF NOT EXISTS idx_streaming_ts ON streaming_history(timestamp);
+CREATE INDEX IF NOT EXISTS idx_streaming_uri ON streaming_history(matched_uri);
 """
+
+MIGRATIONS = [
+    # v2 schema additions — each runs only if the column/table doesn't exist
+    ("tracks", "essentia_features", "ALTER TABLE tracks ADD COLUMN essentia_features TEXT"),
+    ("tracks", "mood_tags", "ALTER TABLE tracks ADD COLUMN mood_tags TEXT"),
+    ("tracks", "genre_tags", "ALTER TABLE tracks ADD COLUMN genre_tags TEXT"),
+    ("tracks", "mert_embedding", "ALTER TABLE tracks ADD COLUMN mert_embedding BLOB"),
+    ("tracks", "musicbrainz_id", "ALTER TABLE tracks ADD COLUMN musicbrainz_id TEXT"),
+    ("tracks", "analysis_status", "ALTER TABLE tracks ADD COLUMN analysis_status TEXT DEFAULT 'pending'"),
+    ("tracks", "analyzed_at", "ALTER TABLE tracks ADD COLUMN analyzed_at TEXT"),
+    ("events", "session_id", "ALTER TABLE events ADD COLUMN session_id INTEGER"),
+]
 
 
 def normalize_bpm(tempo):
@@ -115,8 +177,64 @@ def get_db(db_path=None):
 def init_db(db_path=None):
     conn = get_db(db_path)
     conn.executescript(SCHEMA)
+    _run_migrations(conn)
     conn.commit()
     return conn
+
+
+def _run_migrations(conn):
+    for table, column, sql in MIGRATIONS:
+        try:
+            cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+            if column not in cols:
+                conn.execute(sql)
+        except sqlite3.OperationalError:
+            pass
+
+    # create sessions table if missing
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            started_at TEXT NOT NULL,
+            ended_at TEXT,
+            track_count INTEGER DEFAULT 0,
+            energy_target REAL DEFAULT 0.0,
+            context TEXT
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS streaming_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT NOT NULL,
+            track_name TEXT,
+            artist_name TEXT,
+            album_name TEXT,
+            ms_played INTEGER,
+            track_uri TEXT,
+            reason_start TEXT,
+            reason_end TEXT,
+            shuffle INTEGER,
+            skipped INTEGER,
+            platform TEXT,
+            play_ratio REAL,
+            matched_uri TEXT,
+            FOREIGN KEY (matched_uri) REFERENCES tracks(uri)
+        )
+    """)
+
+
+def safe_float(val, default=0.0):
+    try:
+        return float(val) if val not in (None, "") else default
+    except (ValueError, TypeError):
+        return default
+
+
+def safe_int(val, default=0):
+    try:
+        return int(val) if val not in (None, "") else default
+    except (ValueError, TypeError):
+        return default
 
 
 def ingest_csv(conn, csv_path, source):
@@ -153,18 +271,6 @@ def ingest_csv(conn, csv_path, source):
                     )
                 skipped += 1
                 continue
-
-            def safe_float(val, default=0.0):
-                try:
-                    return float(val) if val not in (None, "") else default
-                except (ValueError, TypeError):
-                    return default
-
-            def safe_int(val, default=0):
-                try:
-                    return int(val) if val not in (None, "") else default
-                except (ValueError, TypeError):
-                    return default
 
             conn.execute(
                 """INSERT INTO tracks (
@@ -257,3 +363,115 @@ def ingest_skip_history(conn, json_path):
 
     conn.commit()
     return imported
+
+
+def ingest_streaming_history(conn, json_path):
+    """Ingest Spotify extended streaming history (StreamingHistory_*.json).
+
+    Format per entry:
+      ts, master_metadata_track_name, master_metadata_album_artist_name,
+      master_metadata_album_album_name, ms_played, spotify_track_uri,
+      reason_start, reason_end, shuffle, skipped, platform
+    """
+    with open(json_path, "r", encoding="utf-8") as f:
+        entries = json.load(f)
+
+    imported = 0
+    events_created = 0
+
+    for entry in entries:
+        ts = entry.get("ts", "")
+        track_name = entry.get("master_metadata_track_name", "")
+        artist_name = entry.get("master_metadata_album_artist_name", "")
+        album_name = entry.get("master_metadata_album_album_name", "")
+        ms_played = entry.get("ms_played", 0)
+        track_uri = entry.get("spotify_track_uri", "")
+        reason_start = entry.get("reason_start", "")
+        reason_end = entry.get("reason_end", "")
+        shuffle = 1 if entry.get("shuffle") else 0
+        skipped = 1 if entry.get("skipped") else 0
+        platform = entry.get("platform", "")
+
+        if not track_name and not track_uri:
+            continue
+
+        # match to tracks table
+        matched_uri = None
+        play_ratio = None
+        if track_uri:
+            match = conn.execute(
+                "SELECT uri, duration_ms FROM tracks WHERE uri = ?", (track_uri,)
+            ).fetchone()
+            if match:
+                matched_uri = match["uri"]
+                if match["duration_ms"] and match["duration_ms"] > 0:
+                    play_ratio = ms_played / match["duration_ms"]
+
+        conn.execute(
+            """INSERT INTO streaming_history (
+                timestamp, track_name, artist_name, album_name,
+                ms_played, track_uri, reason_start, reason_end,
+                shuffle, skipped, platform, play_ratio, matched_uri
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (ts, track_name, artist_name, album_name, ms_played,
+             track_uri, reason_start, reason_end, shuffle, skipped,
+             platform, play_ratio, matched_uri),
+        )
+        imported += 1
+
+        # also create events for matched tracks
+        if matched_uri and ms_played > 5000:  # ignore < 5s plays
+            if skipped or reason_end == "fwdbtn":
+                if play_ratio is not None and play_ratio < 0.25:
+                    event_type = "skip_early"
+                else:
+                    event_type = "skip_late"
+            elif play_ratio is not None and play_ratio > 0.8:
+                event_type = "full_play"
+            else:
+                continue  # partial play, don't create event
+
+            conn.execute(
+                """INSERT INTO events (timestamp, track_uri, event_type,
+                   position_ms, duration_ms) VALUES (?, ?, ?, ?, ?)""",
+                (ts, matched_uri, event_type, ms_played, None),
+            )
+            events_created += 1
+
+    conn.commit()
+    return imported, events_created
+
+
+def get_play_counts(conn):
+    """Get play count per track from streaming history."""
+    rows = conn.execute("""
+        SELECT matched_uri, COUNT(*) as plays,
+               SUM(CASE WHEN play_ratio > 0.8 THEN 1 ELSE 0 END) as full_plays,
+               SUM(CASE WHEN skipped = 1 THEN 1 ELSE 0 END) as skips,
+               AVG(ms_played) as avg_ms_played
+        FROM streaming_history
+        WHERE matched_uri IS NOT NULL
+        GROUP BY matched_uri
+        ORDER BY plays DESC
+    """).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_time_patterns(conn):
+    """Get listening patterns by hour of day."""
+    rows = conn.execute("""
+        SELECT
+            CAST(strftime('%H', timestamp) AS INTEGER) as hour,
+            COUNT(*) as plays,
+            AVG(CASE WHEN e.event_type = 'skip_early' THEN 1.0
+                     WHEN e.event_type = 'skip_late' THEN 0.5
+                     ELSE 0.0 END) as skip_rate,
+            AVG(t.energy) as avg_energy,
+            AVG(t.valence) as avg_valence,
+            AVG(t.tempo) as avg_tempo
+        FROM events e
+        JOIN tracks t ON e.track_uri = t.uri
+        GROUP BY hour
+        ORDER BY hour
+    """).fetchall()
+    return [dict(r) for r in rows]
