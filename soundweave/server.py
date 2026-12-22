@@ -237,6 +237,33 @@ def trigger_musicbrainz(background_tasks: BackgroundTasks, limit: int = 100):
     return {"status": "started", "limit": limit}
 
 
+@app.get("/api/ledger")
+def ledger_summary():
+    """Artist payment ledger summary."""
+    from .ledger import get_ledger_summary, compute_artist_debts
+    compute_artist_debts()
+    return get_ledger_summary()
+
+
+@app.get("/api/ledger/unpaid")
+def ledger_unpaid(limit: int = 50):
+    """Artists sorted by outstanding balance."""
+    from .ledger import get_unpaid_artists
+    return get_unpaid_artists(limit=limit)
+
+
+@app.post("/api/ledger/purchase")
+def ledger_purchase(artist: str, amount: float, album: str = "",
+                    purchase_type: str = "album", platform: str = "",
+                    format: str = "flac"):
+    """Record a purchase."""
+    from .ledger import record_purchase
+    record_purchase(artist=artist, album=album, amount=amount,
+                    purchase_type=purchase_type, platform=platform,
+                    format=format)
+    return {"status": "recorded", "artist": artist, "amount": amount}
+
+
 @app.get("/api/audio/{track_uri:path}")
 def serve_audio(track_uri: str):
     conn = get_db()
