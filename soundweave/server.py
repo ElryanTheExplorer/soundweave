@@ -375,6 +375,9 @@ def list_adapters():
     return {"adapters": registry.list()}
 
 
+app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
+
+
 @app.get("/", response_class=HTMLResponse)
 def index():
     html_path = Path(__file__).parent / "static" / "index.html"

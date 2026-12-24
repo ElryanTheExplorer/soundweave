@@ -1,0 +1,78 @@
+.player-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 72px;
+  background: var(--void-surface);
+  border-top: 1px solid var(--void-border);
+  display: flex;
+  align-items: center;
+  padding: 0 20px;
+  gap: 16px;
+  z-index: 100;
+}
+
+.player-track-info { min-width: 180px; max-width: 240px; overflow: hidden; }
+.player-track-title { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player-track-artist { font-size: 11px; color: var(--bone-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.player-controls { display: flex; align-items: center; gap: 12px; }
+
+.player-btn {
+  background: none;
+  border: none;
+  color: var(--bone);
+  cursor: pointer;
+  font-size: 18px;
+  padding: 6px;
+  border-radius: 50%;
+  transition: background 0.15s, color 0.15s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+}
+
+.player-btn:hover { background: var(--void-elevated); }
+
+.player-btn.play-btn {
+  background: var(--shimmer-teal);
+  color: var(--void);
+  width: 40px;
+  height: 40px;
+  font-size: 20px;
+}
+
+.player-btn.play-btn:hover { background: #6fcbb8; }
+
+.player-progress { flex: 1; display: flex; align-items: center; gap: 10px; }
+.player-time { font-family: var(--font-mono); font-size: 11px; color: var(--bone-muted); min-width: 40px; text-align: center; }
+
+.progress-track {
+  flex: 1;
+  height: 4px;
+  background: var(--void-elevated);
+  border-radius: 2px;
+  cursor: pointer;
+  position: relative;
+}
+
+.progress-track:hover { height: 6px; }
+.progress-fill { height: 100%; background: var(--shimmer-teal); border-radius: 2px; width: 0%; transition: width 0.1s linear; pointer-events: none; }
+
+.progress-buffer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  background: rgba(90, 186, 167, 0.2);
+  border-radius: 2px;
+  width: 0%;
+  pointer-events: none;
+}
+
+.player-volume { display: flex; align-items: center; gap: 6px; min-width: 100px; }
+.player-volume input[type="range"] { width: 80px; accent-color: var(--shimmer-teal); height: 4px; }
+.volume-icon { font-size: 14px; color: var(--bone-muted); cursor: pointer; }
