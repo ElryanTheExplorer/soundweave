@@ -176,6 +176,9 @@ class FlowEngine:
         return pick, explanation
 
     def get_queue(self, current_track=None, n=5):
+        saved_recent = list(self.recently_played)
+        saved_count = self.session_tracks_played
+
         queue = []
         prev = current_track
         played_in_queue = set(self.recently_played[-RECENCY_WINDOW:])
@@ -188,6 +191,8 @@ class FlowEngine:
             queue.append({"track": pick, "explanation": explanation})
             prev = pick
 
+        self.recently_played = saved_recent
+        self.session_tracks_played = saved_count
         return queue
 
     def get_model_state(self):

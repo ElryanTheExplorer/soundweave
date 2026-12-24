@@ -126,12 +126,8 @@ CREATE TABLE IF NOT EXISTS model_state (
 
 CREATE INDEX IF NOT EXISTS idx_events_track ON events(track_uri);
 CREATE INDEX IF NOT EXISTS idx_events_time ON events(timestamp);
-CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id);
 CREATE INDEX IF NOT EXISTS idx_tracks_source ON tracks(source);
 CREATE INDEX IF NOT EXISTS idx_tracks_isrc ON tracks(isrc);
-CREATE INDEX IF NOT EXISTS idx_tracks_analysis ON tracks(analysis_status);
-CREATE INDEX IF NOT EXISTS idx_streaming_ts ON streaming_history(timestamp);
-CREATE INDEX IF NOT EXISTS idx_streaming_uri ON streaming_history(matched_uri);
 """
 
 MIGRATIONS = [
@@ -188,6 +184,18 @@ def _run_migrations(conn):
             cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
             if column not in cols:
                 conn.execute(sql)
+        except sqlite3.OperationalError:
+            pass
+
+    # post-migration indexes (depend on columns added above)
+    for idx_sql in [
+        "CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id)",
+        "CREATE INDEX IF NOT EXISTS idx_tracks_analysis ON tracks(analysis_status)",
+        "CREATE INDEX IF NOT EXISTS idx_streaming_ts ON streaming_history(timestamp)",
+        "CREATE INDEX IF NOT EXISTS idx_streaming_uri ON streaming_history(matched_uri)",
+    ]:
+        try:
+            conn.execute(idx_sql)
         except sqlite3.OperationalError:
             pass
 

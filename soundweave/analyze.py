@@ -56,7 +56,9 @@ def _load_mert():
             model_name, trust_remote_code=True
         )
         _mert_model.eval()
-        log.info("MERT loaded (95M params, 768-dim embeddings)")
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        _mert_model = _mert_model.to(device)
+        log.info("MERT loaded (95M params, 768-dim embeddings) on %s", device)
         return _mert_model, _mert_processor
     except ImportError:
         log.warning("transformers/torch not installed for MERT")
@@ -242,10 +244,11 @@ def extract_mert_embedding(audio_path):
         inputs = processor(
             audio, sampling_rate=24000, return_tensors="pt"
         )
+        device = next(model.parameters()).device
+        inputs = {k: v.to(device) for k, v in inputs.items()}
         with torch.no_grad():
-            outputs = model(**inputs, output_hidden_states=True)
-        # use last hidden state, mean-pooled over time
-        embedding = outputs.hidden_states[-1].mean(dim=1).squeeze().numpy()
+            outputs = model(**inputs)
+        embedding = outputs.last_hidden_state.mean(dim=1).squeeze().cpu().numpy()
         return struct.pack(f"{len(embedding)}f", *embedding)
     except Exception as e:
         log.error("MERT embedding extraction failed: %s", e)
@@ -328,3 +331,33 @@ def analyze_library(db_path=None, limit=None):
 
     conn.close()
     return {"total": total, "analyzed": analyzed, "failed": failed}
+
+
+def backfill_mert(db_path=None, limit=None):
+    """MERT-only backfill for tracks already analyzed but missing embeddings."""
+    conn = get_db(db_path)
+    query = """SELECT uri, local_path FROM tracks
+               WHERE analysis_status = 'analyzed'
+               AND mert_embedding IS NULL
+               AND local_path IS NOT NULL"""
+    if limit:
+        query += f" LIMIT {int(limit)}"
+
+    tracks = conn.execute(query).fetchall()
+    total = len(tracks)
+    done = 0
+
+    for i, row in enumerate(tracks):
+        log.info("MERT backfill %d/%d: %s", i + 1, total, row["uri"])
+        embedding = extract_mert_embedding(row["local_path"])
+        if embedding:
+            conn.execute(
+                "UPDATE tracks SET mert_embedding = ? WHERE uri = ?",
+                (embedding, row["uri"]),
+            )
+            conn.commit()
+            done += 1
+
+    conn.close()
+    log.info("MERT backfill complete: %d/%d", done, total)
+    return {"total": total, "done": done}

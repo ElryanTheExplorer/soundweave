@@ -181,6 +181,22 @@ def search_tracks(q: str, limit: int = 20):
     return [dict(r) for r in rows]
 
 
+@app.get("/api/play/{track_uri:path}")
+def play_track(track_uri: str):
+    """Set a specific track as current."""
+    global current_track
+    conn = get_db()
+    track = conn.execute(
+        "SELECT * FROM tracks WHERE uri = ?", (track_uri,)
+    ).fetchone()
+    conn.close()
+    if not track:
+        raise HTTPException(404, "Track not found")
+    current_track = dict(track)
+    engine.recently_played.append(current_track["uri"])
+    return {"track": current_track}
+
+
 @app.get("/api/history")
 def event_history(limit: int = 50):
     conn = get_db()
@@ -226,6 +242,14 @@ def trigger_analysis(background_tasks: BackgroundTasks, limit: int = 10):
     """Trigger background audio analysis for tracks with local files."""
     from .analyze import analyze_library
     background_tasks.add_task(analyze_library, limit=limit)
+    return {"status": "started", "limit": limit}
+
+
+@app.post("/api/analyze/mert-backfill")
+def trigger_mert_backfill(background_tasks: BackgroundTasks, limit: int = 50):
+    """MERT-only backfill for tracks already analyzed but missing embeddings."""
+    from .analyze import backfill_mert
+    background_tasks.add_task(backfill_mert, limit=limit)
     return {"status": "started", "limit": limit}
 
 

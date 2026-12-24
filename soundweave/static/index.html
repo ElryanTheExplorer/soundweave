@@ -415,6 +415,251 @@ main {
 
 .session-info .label { color: var(--bone-muted); }
 .session-info .val { color: var(--shimmer-teal); }
+
+/* Audio Player */
+.player-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 72px;
+  background: var(--void-surface);
+  border-top: 1px solid var(--void-border);
+  display: flex;
+  align-items: center;
+  padding: 0 20px;
+  gap: 16px;
+  z-index: 100;
+}
+
+body { padding-bottom: 72px; }
+
+.player-track-info {
+  min-width: 180px;
+  max-width: 240px;
+  overflow: hidden;
+}
+
+.player-track-title {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-track-artist {
+  font-size: 11px;
+  color: var(--bone-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.player-btn {
+  background: none;
+  border: none;
+  color: var(--bone);
+  cursor: pointer;
+  font-size: 18px;
+  padding: 6px;
+  border-radius: 50%;
+  transition: background 0.15s, color 0.15s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+}
+
+.player-btn:hover { background: var(--void-elevated); }
+.player-btn.play-btn {
+  background: var(--shimmer-teal);
+  color: var(--void);
+  width: 40px;
+  height: 40px;
+  font-size: 20px;
+}
+.player-btn.play-btn:hover { background: #6fcbb8; }
+
+.player-progress {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.player-time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--bone-muted);
+  min-width: 40px;
+  text-align: center;
+}
+
+.progress-track {
+  flex: 1;
+  height: 4px;
+  background: var(--void-elevated);
+  border-radius: 2px;
+  cursor: pointer;
+  position: relative;
+}
+
+.progress-track:hover { height: 6px; }
+
+.progress-fill {
+  height: 100%;
+  background: var(--shimmer-teal);
+  border-radius: 2px;
+  width: 0%;
+  transition: width 0.1s linear;
+  pointer-events: none;
+}
+
+.progress-buffer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  background: rgba(90, 186, 167, 0.2);
+  border-radius: 2px;
+  width: 0%;
+  pointer-events: none;
+}
+
+.player-volume {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 100px;
+}
+
+.player-volume input[type="range"] {
+  width: 80px;
+  accent-color: var(--shimmer-teal);
+  height: 4px;
+}
+
+.volume-icon {
+  font-size: 14px;
+  color: var(--bone-muted);
+  cursor: pointer;
+}
+
+/* Search overlay */
+.search-container {
+  position: relative;
+}
+
+.search-input {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 6px 12px;
+  border: 1px solid var(--void-border);
+  border-radius: 6px;
+  background: var(--void);
+  color: var(--bone);
+  width: 220px;
+  outline: none;
+  transition: border-color 0.15s, width 0.2s;
+}
+
+.search-input:focus {
+  border-color: var(--shimmer-teal);
+  width: 320px;
+}
+
+.search-input::placeholder { color: var(--bone-muted); }
+
+.search-results {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  width: 400px;
+  max-height: 360px;
+  overflow-y: auto;
+  background: var(--void-surface);
+  border: 1px solid var(--void-border);
+  border-radius: 8px;
+  margin-top: 4px;
+  z-index: 200;
+  display: none;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+}
+
+.search-results.visible { display: block; }
+
+.search-result-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--void-border);
+  transition: background 0.1s;
+}
+
+.search-result-item:last-child { border-bottom: none; }
+.search-result-item:hover { background: var(--void-elevated); }
+
+.search-result-info { flex: 1; min-width: 0; }
+
+.search-result-title {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.search-result-artist {
+  font-size: 11px;
+  color: var(--bone-muted);
+}
+
+.search-result-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--bone-muted);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.search-result-play {
+  font-size: 11px;
+  color: var(--shimmer-teal);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.search-result-item:hover .search-result-play { opacity: 1; }
+
+.no-audio-badge {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(239, 68, 68, 0.15);
+  color: var(--negative);
+  margin-left: 8px;
+}
+
+.has-audio-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--positive);
+  margin-left: 6px;
+  vertical-align: middle;
+}
 </style>
 </head>
 <body>
@@ -426,6 +671,14 @@ main {
     <span>events <span class="val" id="stat-events">0</span></span>
     <span>interactions <span class="val" id="stat-interactions">0</span></span>
     <span id="exploration-indicator"></span>
+  </div>
+  <div class="search-container">
+    <input type="text" class="search-input" id="search-input"
+           placeholder="search / seed a vibe..." autocomplete="off"
+           oninput="debounceSearch(this.value)"
+           onfocus="if(this.value.length > 1) showResults()"
+           onkeydown="searchKeyHandler(event)">
+    <div class="search-results" id="search-results"></div>
   </div>
 </header>
 
@@ -510,9 +763,36 @@ main {
   </div>
 </main>
 
+<div class="player-bar" id="player-bar">
+  <div class="player-track-info">
+    <div class="player-track-title" id="player-title">No track loaded</div>
+    <div class="player-track-artist" id="player-artist"></div>
+  </div>
+  <div class="player-controls">
+    <button class="player-btn" onclick="playerPrev()" title="Previous">&#9664;&#9664;</button>
+    <button class="player-btn play-btn" id="play-btn" onclick="playerToggle()" title="Play/Pause">&#9654;</button>
+    <button class="player-btn" onclick="playerSkip()" title="Next">&#9654;&#9654;</button>
+  </div>
+  <div class="player-progress">
+    <span class="player-time" id="player-current">0:00</span>
+    <div class="progress-track" id="progress-track" onclick="playerSeek(event)">
+      <div class="progress-buffer" id="progress-buffer"></div>
+      <div class="progress-fill" id="progress-fill"></div>
+    </div>
+    <span class="player-time" id="player-duration">0:00</span>
+  </div>
+  <div class="player-volume">
+    <span class="volume-icon" onclick="playerMute()">&#128266;</span>
+    <input type="range" min="0" max="1" step="0.05" value="0.8" oninput="playerVolume(this.value)">
+  </div>
+</div>
+
+<audio id="audio-element" preload="auto"></audio>
+
 <script>
 let currentTrack = null;
 let currentExplanation = null;
+let trackHistory = [];
 
 async function api(path, opts) {
   const res = await fetch('/api' + path, opts);
@@ -768,6 +1048,372 @@ async function setEnergy(val) {
     body: JSON.stringify({ slope: v }),
   });
 }
+
+// === Audio Player ===
+const audio = document.getElementById('audio-element');
+let playerPlaying = false;
+let playStarted = false;
+let autoEventSent = false;
+
+function formatTime(s) {
+  if (isNaN(s)) return '0:00';
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  return m + ':' + (sec < 10 ? '0' : '') + sec;
+}
+
+function loadAudio(track) {
+  if (!track || !track.local_path) {
+    document.getElementById('player-title').textContent = track ? track.title : 'No track';
+    document.getElementById('player-artist').textContent = track ? 'No local audio' : '';
+    document.getElementById('play-btn').innerHTML = '&#9654;';
+    audio.src = '';
+    playerPlaying = false;
+    return;
+  }
+  const uri = encodeURIComponent(track.uri);
+  audio.src = '/api/audio/' + track.uri;
+  document.getElementById('player-title').textContent = track.title;
+  document.getElementById('player-artist').textContent = track.artists;
+  playStarted = false;
+  autoEventSent = false;
+  audio.load();
+  playerPlay();
+}
+
+function playerPlay() {
+  audio.play().then(() => {
+    playStarted = true;
+  }).catch(() => {});
+}
+
+function playerPause() {
+  audio.pause();
+}
+
+function playerToggle() {
+  if (!audio.src || audio.src === window.location.href) return;
+  playerPlaying ? playerPause() : playerPlay();
+}
+
+function playerSkip() {
+  if (currentTrack && playStarted && !autoEventSent) {
+    const pct = audio.duration ? audio.currentTime / audio.duration : 0;
+    const evType = pct < 0.25 ? 'skip_early' : 'skip_late';
+    sendPlaybackEvent(evType);
+  }
+  loadNext();
+}
+
+function playerPrev() {
+  if (audio.currentTime > 3) {
+    audio.currentTime = 0;
+    return;
+  }
+  if (trackHistory.length > 0) {
+    const prev = trackHistory.pop();
+    currentTrack = prev;
+    currentExplanation = null;
+    renderTrack();
+    loadAudio(currentTrack);
+    api('/play/' + prev.uri);
+  }
+}
+
+function playerSeek(e) {
+  if (!audio.duration) return;
+  const rect = e.currentTarget.getBoundingClientRect();
+  const pct = (e.clientX - rect.left) / rect.width;
+  audio.currentTime = pct * audio.duration;
+}
+
+function playerVolume(v) {
+  audio.volume = parseFloat(v);
+}
+
+function playerMute() {
+  audio.muted = !audio.muted;
+  document.querySelector('.volume-icon').innerHTML = audio.muted ? '&#128264;' : '&#128266;';
+}
+
+function sendPlaybackEvent(type) {
+  if (!currentTrack || autoEventSent) return;
+  autoEventSent = true;
+  api('/event', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      track_uri: currentTrack.uri,
+      event_type: type,
+      position_ms: Math.round(audio.currentTime * 1000),
+      duration_ms: Math.round((audio.duration || 0) * 1000),
+    }),
+  }).then(() => {
+    renderWeights();
+    loadHistory();
+  });
+}
+
+audio.addEventListener('timeupdate', () => {
+  if (!audio.duration) return;
+  const pct = (audio.currentTime / audio.duration) * 100;
+  document.getElementById('progress-fill').style.width = pct + '%';
+  document.getElementById('player-current').textContent = formatTime(audio.currentTime);
+  document.getElementById('player-duration').textContent = formatTime(audio.duration);
+});
+
+audio.addEventListener('progress', () => {
+  if (audio.buffered.length > 0 && audio.duration) {
+    const buffered = (audio.buffered.end(audio.buffered.length - 1) / audio.duration) * 100;
+    document.getElementById('progress-buffer').style.width = buffered + '%';
+  }
+});
+
+audio.addEventListener('ended', () => {
+  playerPlaying = false;
+  document.getElementById('play-btn').innerHTML = '&#9654;';
+  if (currentTrack && !autoEventSent) {
+    sendPlaybackEvent('full_play');
+  }
+  setTimeout(() => loadNext(), 500);
+});
+
+audio.addEventListener('play', () => {
+  playerPlaying = true;
+  document.getElementById('play-btn').innerHTML = '&#9646;&#9646;';
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+});
+
+audio.addEventListener('pause', () => {
+  playerPlaying = false;
+  document.getElementById('play-btn').innerHTML = '&#9654;';
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+});
+
+audio.addEventListener('error', () => {
+  document.getElementById('player-title').textContent = 'Playback error';
+  playerPlaying = false;
+  document.getElementById('play-btn').innerHTML = '&#9654;';
+});
+
+// Override existing controls to work with audio
+const origDoEvent = doEvent;
+doEvent = async function(type) {
+  if (!currentTrack) return;
+  autoEventSent = true;
+
+  const display = document.getElementById('track-display');
+  display.classList.remove('flash', 'flash-neg');
+  void display.offsetWidth;
+  display.classList.add(type === 'skip_early' ? 'flash-neg' : 'flash');
+
+  await api('/event', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      track_uri: currentTrack.uri,
+      event_type: type,
+      position_ms: Math.round((audio.currentTime || 0) * 1000),
+      duration_ms: Math.round((audio.duration || 0) * 1000),
+    }),
+  });
+
+  renderWeights();
+  loadHistory();
+
+  if (type === 'replay') {
+    audio.currentTime = 0;
+    autoEventSent = false;
+    playerPlay();
+  } else {
+    loadNext();
+  }
+};
+
+// Patch loadNext to also load audio
+const origLoadNext = loadNext;
+loadNext = async function() {
+  if (currentTrack) trackHistory.push(currentTrack);
+  if (trackHistory.length > 50) trackHistory.shift();
+  const data = await api('/next');
+  currentTrack = data.track;
+  currentExplanation = data.explanation;
+  renderTrack();
+  renderExplanation();
+  loadQueue();
+  loadStats();
+  loadAudio(currentTrack);
+};
+
+// Patch renderTrack to show audio availability
+const origRenderTrack = renderTrack;
+renderTrack = function() {
+  if (!currentTrack) return;
+  document.getElementById('track-title').textContent = currentTrack.title;
+  document.getElementById('track-artist').textContent = currentTrack.artists;
+  document.getElementById('track-album').textContent = currentTrack.album;
+
+  const meta = document.getElementById('track-meta');
+  const chips = [
+    { label: 'BPM', value: Math.round(currentTrack.tempo) },
+    { label: 'Key', value: currentTrack.camelot },
+    { label: 'Energy', value: (currentTrack.energy * 100).toFixed(0) + '%' },
+    { label: 'Valence', value: (currentTrack.valence * 100).toFixed(0) + '%' },
+    { label: 'Dance', value: (currentTrack.danceability * 100).toFixed(0) + '%' },
+    { label: 'Source', value: currentTrack.source === 'liked' ? 'Liked' : 'Discovery' },
+  ];
+
+  let html = chips.map(c =>
+    `<span class="meta-chip"><span class="label">${c.label}</span>${c.value}</span>`
+  ).join('');
+
+  if (currentTrack.local_path) {
+    html += '<span class="has-audio-dot" title="Local audio available"></span>';
+  } else {
+    html += '<span class="no-audio-badge">NO AUDIO</span>';
+  }
+
+  if (currentTrack.mood_tags) {
+    try {
+      const moods = JSON.parse(currentTrack.mood_tags);
+      const topMoods = Object.entries(moods)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .filter(([, v]) => v > 0.5);
+      topMoods.forEach(([mood]) => {
+        html += `<span class="meta-chip mood">${mood}</span>`;
+      });
+    } catch (e) {}
+  }
+
+  meta.innerHTML = html;
+};
+
+// === Search + Seed Song ===
+let searchTimeout = null;
+let searchResults = [];
+let searchSelectedIdx = -1;
+
+function debounceSearch(q) {
+  clearTimeout(searchTimeout);
+  if (q.length < 2) { hideResults(); return; }
+  searchTimeout = setTimeout(() => doSearch(q), 200);
+}
+
+async function doSearch(q) {
+  const results = await api('/search?q=' + encodeURIComponent(q) + '&limit=12');
+  searchResults = results;
+  searchSelectedIdx = -1;
+  renderSearchResults();
+  showResults();
+}
+
+function renderSearchResults() {
+  const container = document.getElementById('search-results');
+  if (searchResults.length === 0) {
+    container.innerHTML = '<div style="padding:14px;text-align:center;color:var(--bone-muted);font-size:12px">No tracks found</div>';
+    return;
+  }
+  container.innerHTML = searchResults.map((t, i) => {
+    const hasAudio = t.local_path ? '&#9654;' : '';
+    const bpm = t.tempo ? Math.round(t.tempo) + ' bpm' : '';
+    const key = t.camelot || '';
+    const meta = [bpm, key].filter(Boolean).join(' / ');
+    const sel = i === searchSelectedIdx ? 'background:var(--void-elevated)' : '';
+    return `<div class="search-result-item" style="${sel}" onclick="playSeed('${t.uri}')" data-idx="${i}">
+      <div class="search-result-info">
+        <div class="search-result-title">${t.title}</div>
+        <div class="search-result-artist">${t.artists}${t.album ? ' — ' + t.album : ''}</div>
+      </div>
+      <div class="search-result-meta">${meta}</div>
+      <div class="search-result-play">${hasAudio ? 'PLAY' : ''}</div>
+    </div>`;
+  }).join('');
+}
+
+function showResults() {
+  document.getElementById('search-results').classList.add('visible');
+}
+
+function hideResults() {
+  document.getElementById('search-results').classList.remove('visible');
+}
+
+function searchKeyHandler(e) {
+  if (e.key === 'Escape') {
+    hideResults();
+    document.getElementById('search-input').blur();
+    return;
+  }
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    searchSelectedIdx = Math.min(searchSelectedIdx + 1, searchResults.length - 1);
+    renderSearchResults();
+  }
+  if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    searchSelectedIdx = Math.max(searchSelectedIdx - 1, 0);
+    renderSearchResults();
+  }
+  if (e.key === 'Enter' && searchSelectedIdx >= 0) {
+    e.preventDefault();
+    playSeed(searchResults[searchSelectedIdx].uri);
+  }
+}
+
+async function playSeed(uri) {
+  hideResults();
+  document.getElementById('search-input').value = '';
+  if (currentTrack) trackHistory.push(currentTrack);
+  if (trackHistory.length > 50) trackHistory.shift();
+
+  const data = await api('/play/' + uri);
+  currentTrack = data.track;
+  currentExplanation = null;
+  renderTrack();
+  loadQueue();
+  loadStats();
+  loadAudio(currentTrack);
+}
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.search-container')) hideResults();
+});
+
+// === MediaSession API (hardware media keys, BT controls, OS overlay) ===
+function updateMediaSession() {
+  if (!('mediaSession' in navigator) || !currentTrack) return;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: currentTrack.title || 'Unknown',
+    artist: currentTrack.artists || '',
+    album: currentTrack.album || '',
+  });
+}
+
+if ('mediaSession' in navigator) {
+  navigator.mediaSession.setActionHandler('play', () => playerPlay());
+  navigator.mediaSession.setActionHandler('pause', () => playerPause());
+  navigator.mediaSession.setActionHandler('previoustrack', () => playerPrev());
+  navigator.mediaSession.setActionHandler('nexttrack', () => playerSkip());
+  navigator.mediaSession.setActionHandler('seekto', (details) => {
+    if (details.seekTime != null && audio.duration) {
+      audio.currentTime = details.seekTime;
+    }
+  });
+  navigator.mediaSession.setActionHandler('seekbackward', (details) => {
+    audio.currentTime = Math.max(0, audio.currentTime - (details.seekOffset || 10));
+  });
+  navigator.mediaSession.setActionHandler('seekforward', (details) => {
+    audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + (details.seekOffset || 10));
+  });
+}
+
+// Patch loadAudio to update media session metadata
+const _origLoadAudio = loadAudio;
+loadAudio = function(track) {
+  _origLoadAudio(track);
+  updateMediaSession();
+};
 
 loadNext();
 renderWeights();
