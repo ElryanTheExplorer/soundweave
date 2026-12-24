@@ -3,7 +3,7 @@ import logging
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse
 from pydantic import BaseModel
 from typing import Optional
 
@@ -15,6 +15,8 @@ from .engine import FlowEngine
 from .auth import get_current_user, create_new_user
 from .adapters import AdapterRegistry
 from .adapters.local import LocalAdapter
+from .adapters.spotify import SpotifyAdapter
+from .config import Config
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
@@ -67,12 +69,20 @@ class CreateUserRequest(BaseModel):
     display_name: str
 
 
+_spotify_adapter: SpotifyAdapter | None = None
+
+
 @app.on_event("startup")
 def startup():
+    global _spotify_adapter
     db = _db_path()
     conn = init_db(db)
     conn.close()
     registry.register("local", LocalAdapter(db))
+    cfg = Config.load()
+    if cfg.spotify_client_id:
+        _spotify_adapter = SpotifyAdapter(cfg, db)
+        registry.register("spotify", _spotify_adapter)
     _get_engine("primary")
     log.info("SoundWeave v3 started — adapters, multi-user, Thompson sampling")
 
@@ -373,6 +383,26 @@ def serve_audio(track_uri: str):
 @app.get("/api/adapters")
 def list_adapters():
     return {"adapters": registry.list()}
+
+
+@app.get("/auth/spotify")
+def auth_spotify(user: str = "primary"):
+    if not _spotify_adapter:
+        raise HTTPException(404, "Spotify adapter not configured")
+    state = _spotify_adapter.generate_auth_state(user)
+    url = _spotify_adapter.get_auth_url(state)
+    return RedirectResponse(url)
+
+
+@app.get("/callback")
+async def spotify_callback(code: str, state: str):
+    if not _spotify_adapter:
+        raise HTTPException(404, "Spotify adapter not configured")
+    user_id = _spotify_adapter.validate_state(state)
+    if not user_id:
+        raise HTTPException(400, "Invalid or expired OAuth state")
+    await _spotify_adapter.exchange_code(code, user_id)
+    return RedirectResponse("/")
 
 
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")

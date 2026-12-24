@@ -63,3 +63,37 @@ async def test_next_track_default_user(client):
     assert resp.status_code == 200
     data = resp.json()
     assert "track" in data
+
+
+@pytest.mark.asyncio
+async def test_auth_spotify_no_adapter(client):
+    import soundweave.server as srv
+    srv._spotify_adapter = None
+    resp = await client.get("/auth/spotify?user=primary")
+    assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_auth_spotify_redirects(client):
+    import soundweave.server as srv
+    from soundweave.adapters.spotify import SpotifyAdapter
+    from soundweave.config import Config
+    cfg = Config(spotify_client_id="fake_id", spotify_client_secret="fake_secret",
+                 spotify_redirect_uri="http://localhost:8400/callback")
+    srv._spotify_adapter = SpotifyAdapter(cfg, None)
+    resp = await client.get("/auth/spotify?user=primary", follow_redirects=False)
+    assert resp.status_code == 307
+    location = resp.headers["location"]
+    assert "accounts.spotify.com/authorize" in location
+    assert "fake_id" in location
+
+
+@pytest.mark.asyncio
+async def test_callback_invalid_state(client):
+    import soundweave.server as srv
+    from soundweave.adapters.spotify import SpotifyAdapter
+    from soundweave.config import Config
+    cfg = Config(spotify_client_id="fake_id", spotify_client_secret="fake_secret")
+    srv._spotify_adapter = SpotifyAdapter(cfg, None)
+    resp = await client.get("/callback?code=abc&state=bogus")
+    assert resp.status_code == 400
