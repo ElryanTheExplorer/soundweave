@@ -124,14 +124,32 @@ CREATE TABLE IF NOT EXISTS model_state (
     value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    display_name TEXT,
+    adapter_config TEXT DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS user_tracks (
+    user_id TEXT NOT NULL,
+    track_uri TEXT NOT NULL,
+    source TEXT NOT NULL,
+    added_at TEXT,
+    PRIMARY KEY (user_id, track_uri),
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (track_uri) REFERENCES tracks(uri)
+);
+
 CREATE INDEX IF NOT EXISTS idx_events_track ON events(track_uri);
 CREATE INDEX IF NOT EXISTS idx_events_time ON events(timestamp);
 CREATE INDEX IF NOT EXISTS idx_tracks_source ON tracks(source);
 CREATE INDEX IF NOT EXISTS idx_tracks_isrc ON tracks(isrc);
+CREATE INDEX IF NOT EXISTS idx_user_tracks_user ON user_tracks(user_id);
 """
 
 MIGRATIONS = [
-    # v2 schema additions — each runs only if the column/table doesn't exist
+    # v2 schema additions
     ("tracks", "essentia_features", "ALTER TABLE tracks ADD COLUMN essentia_features TEXT"),
     ("tracks", "mood_tags", "ALTER TABLE tracks ADD COLUMN mood_tags TEXT"),
     ("tracks", "genre_tags", "ALTER TABLE tracks ADD COLUMN genre_tags TEXT"),
@@ -140,6 +158,10 @@ MIGRATIONS = [
     ("tracks", "analysis_status", "ALTER TABLE tracks ADD COLUMN analysis_status TEXT DEFAULT 'pending'"),
     ("tracks", "analyzed_at", "ALTER TABLE tracks ADD COLUMN analyzed_at TEXT"),
     ("events", "session_id", "ALTER TABLE events ADD COLUMN session_id INTEGER"),
+    # v3 multi-user
+    ("events", "user_id", "ALTER TABLE events ADD COLUMN user_id TEXT"),
+    ("sessions", "user_id", "ALTER TABLE sessions ADD COLUMN user_id TEXT"),
+    ("streaming_history", "user_id", "ALTER TABLE streaming_history ADD COLUMN user_id TEXT"),
 ]
 
 
@@ -199,6 +221,9 @@ def _run_migrations(conn):
         except sqlite3.OperationalError:
             pass
 
+    # v3: backfill NULL user_id to "primary" and populate user_tracks
+    _backfill_multiuser(conn)
+
     # create sessions table if missing
     conn.execute("""
         CREATE TABLE IF NOT EXISTS sessions (
@@ -229,6 +254,53 @@ def _run_migrations(conn):
             FOREIGN KEY (matched_uri) REFERENCES tracks(uri)
         )
     """)
+
+
+DEFAULT_USER = "primary"
+
+
+def _backfill_multiuser(conn):
+    user = conn.execute("SELECT id FROM users WHERE id = ?", (DEFAULT_USER,)).fetchone()
+    if not user:
+        conn.execute(
+            "INSERT OR IGNORE INTO users (id, name, display_name) VALUES (?, ?, ?)",
+            (DEFAULT_USER, DEFAULT_USER, "Primary"),
+        )
+
+    for table in ("events", "sessions", "streaming_history"):
+        cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+        if "user_id" in cols:
+            conn.execute(f"UPDATE {table} SET user_id = ? WHERE user_id IS NULL", (DEFAULT_USER,))
+
+    existing = conn.execute(
+        "SELECT COUNT(*) as n FROM user_tracks"
+    ).fetchone()
+    if existing["n"] == 0:
+        conn.execute("""
+            INSERT OR IGNORE INTO user_tracks (user_id, track_uri, source, added_at)
+            SELECT ?, uri, source, added_at FROM tracks
+        """, (DEFAULT_USER,))
+
+
+def create_user(conn, user_id, name, display_name=None):
+    conn.execute(
+        "INSERT INTO users (id, name, display_name) VALUES (?, ?, ?)",
+        (user_id, name, display_name or name),
+    )
+    conn.commit()
+    return get_user(conn, user_id)
+
+
+def get_user(conn, user_id):
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_or_create_default_user(conn):
+    user = get_user(conn, DEFAULT_USER)
+    if not user:
+        return create_user(conn, DEFAULT_USER, DEFAULT_USER, "Primary")
+    return user
 
 
 def safe_float(val, default=0.0):
