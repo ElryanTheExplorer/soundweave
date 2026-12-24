@@ -1,0 +1,21 @@
+:root {
+  --void: #07070C;
+  --void-surface: #0D0D14;
+  --void-elevated: #15151F;
+  --void-border: #1E1E2A;
+  --shimmer-teal: #5ABAA7;
+  --shimmer-rose: #C4727A;
+  --shimmer-gold: #C4A265;
+  --shimmer-violet: #8B7ABF;
+  --bone: #E8E4DF;
+  --bone-soft: #9E9A95;
+  --bone-muted: #5A5855;
+  --positive: #3DDC84;
+  --negative: #EF4444;
+  --warning: #F59E0B;
+  --font-body: 'Inter', -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+  color-scheme: dark;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }

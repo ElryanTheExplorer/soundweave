@@ -53,11 +53,13 @@ class PreferenceModel:
     Update = Bayesian online update of mu and sigma per feature.
     """
 
-    def __init__(self, db_path=None):
+    def __init__(self, db_path=None, user_id="primary"):
         self.db_path = db_path
+        self.user_id = user_id
+        self._state_key = f"{user_id}:preference_model"
         n = len(FEATURE_COLS)
         self.feature_weights = np.zeros(n)
-        self.feature_sigma = np.ones(n) * 1.0  # posterior std dev per feature
+        self.feature_sigma = np.ones(n) * 1.0
         self.feature_means = np.zeros(n)
         self.feature_stds = np.ones(n)
         self.interaction_count = 0
@@ -66,7 +68,8 @@ class PreferenceModel:
     def _load_state(self):
         conn = get_db(self.db_path)
         row = conn.execute(
-            "SELECT value FROM model_state WHERE key = 'preference_model'"
+            "SELECT value FROM model_state WHERE key = ?",
+            (self._state_key,),
         ).fetchone()
         if row:
             state = json.loads(row["value"])
@@ -91,15 +94,19 @@ class PreferenceModel:
         }
         conn.execute(
             "INSERT OR REPLACE INTO model_state (key, value) VALUES (?, ?)",
-            ("preference_model", json.dumps(state)),
+            (self._state_key, json.dumps(state)),
         )
         conn.commit()
         conn.close()
 
     def compute_stats(self):
         conn = get_db(self.db_path)
+        cols = ', '.join(f't.{c}' for c in FEATURE_COLS)
         rows = conn.execute(
-            f"SELECT {', '.join(FEATURE_COLS)} FROM tracks WHERE source = 'liked'"
+            f"SELECT {cols} FROM tracks t "
+            f"INNER JOIN user_tracks ut ON t.uri = ut.track_uri "
+            f"WHERE ut.user_id = ?",
+            (self.user_id,),
         ).fetchall()
         conn.close()
         if not rows:
