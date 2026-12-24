@@ -19,9 +19,10 @@ DISCOVERY_BONUS = 0.1
 
 
 class FlowEngine:
-    def __init__(self, db_path=None):
+    def __init__(self, db_path=None, user_id="primary"):
         self.db_path = db_path
-        self.model = PreferenceModel(db_path)
+        self.user_id = user_id
+        self.model = PreferenceModel(db_path, user_id=user_id)
         self.recently_played = []
         self.session_energy_target = 0.0
         self.session_tracks_played = 0
@@ -37,8 +38,8 @@ class FlowEngine:
             "time_category": _time_category(now.hour),
         }
         cursor = conn.execute(
-            "INSERT INTO sessions (started_at, context) VALUES (?, ?)",
-            (now.isoformat(), _json.dumps(context)),
+            "INSERT INTO sessions (started_at, context, user_id) VALUES (?, ?, ?)",
+            (now.isoformat(), _json.dumps(context), self.user_id),
         )
         self.current_session_id = cursor.lastrowid
         conn.commit()
@@ -60,8 +61,8 @@ class FlowEngine:
         conn = get_db(self.db_path)
         conn.execute(
             """INSERT INTO events (timestamp, track_uri, event_type,
-               position_ms, duration_ms, context, session_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               position_ms, duration_ms, context, session_id, user_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 datetime.now(timezone.utc).isoformat(),
                 track_uri,
@@ -70,6 +71,7 @@ class FlowEngine:
                 duration_ms,
                 _json.dumps(context) if context else None,
                 self.current_session_id,
+                self.user_id,
             ),
         )
         # update session track count
@@ -90,13 +92,21 @@ class FlowEngine:
     def pick_next(self, current_track=None, pool_source=None, n_candidates=50):
         conn = get_db(self.db_path)
 
-        query = "SELECT * FROM tracks"
-        params = []
+        query = """SELECT t.* FROM tracks t
+                   INNER JOIN user_tracks ut ON t.uri = ut.track_uri
+                   WHERE ut.user_id = ?"""
+        params = [self.user_id]
         if pool_source:
-            query += " WHERE source = ?"
+            query += " AND t.source = ?"
             params.append(pool_source)
 
         all_tracks = [dict(r) for r in conn.execute(query, params).fetchall()]
+
+        feature_cols = ("energy", "valence", "danceability", "tempo", "loudness")
+        all_tracks = [
+            t for t in all_tracks
+            if any(t.get(c) is not None and t.get(c) != 0.0 for c in feature_cols)
+        ]
 
         # get play counts from streaming history for replay bonus
         play_counts = {}
