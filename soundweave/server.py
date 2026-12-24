@@ -380,6 +380,23 @@ def serve_audio(track_uri: str):
     return FileResponse(path)
 
 
+@app.get("/api/playback/{track_uri:path}")
+def playback_info(track_uri: str, user: str | None = None, client_type: str = "desktop"):
+    conn = get_db(_db_path())
+    track = conn.execute("SELECT source FROM tracks WHERE uri = ?", (track_uri,)).fetchone()
+    conn.close()
+    if not track:
+        raise HTTPException(404, "Track not found")
+    source = track["source"]
+    if source in ("liked", "saved_album", "local") or not source.startswith("spotify"):
+        adapter = registry.get("local")
+    else:
+        adapter = registry.get("spotify") or registry.get("local")
+    if not adapter:
+        raise HTTPException(404, "No adapter available")
+    return adapter.playback_info(track_uri, client_type)
+
+
 @app.get("/api/adapters")
 def list_adapters():
     return {"adapters": registry.list()}

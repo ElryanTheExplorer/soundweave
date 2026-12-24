@@ -2,6 +2,7 @@ import { api, setUser, getUser } from './api.js';
 import { renderTrack, renderExplanation, renderWeights, renderQueue, renderStats, renderHistory } from './ui.js';
 import { Player } from './player.js';
 import { initSearch } from './search.js';
+import { getPlaybackInfo, negotiatePlayback } from './adapters.js';
 
 let currentTrack = null;
 let currentExplanation = null;
@@ -26,7 +27,22 @@ async function loadNext() {
   renderExplanation(currentExplanation);
   renderQueue();
   renderStats();
-  player.loadTrack(currentTrack);
+  await playViaAdapter(currentTrack);
+}
+
+async function playViaAdapter(track) {
+  if (!track) return;
+  document.getElementById('player-title').textContent = track.title || 'Unknown';
+  document.getElementById('player-artist').textContent = track.artists || '';
+  player.playStarted = false;
+  player.autoEventSent = false;
+  player._updateMediaSession(track);
+  try {
+    const info = await getPlaybackInfo(track.uri);
+    negotiatePlayback(info, player);
+  } catch {
+    player.loadTrack(track);
+  }
 }
 
 async function doEvent(type) {
@@ -127,7 +143,7 @@ async function playSeed(uri) {
   renderTrack(currentTrack);
   renderQueue();
   renderStats();
-  player.loadTrack(currentTrack);
+  await playViaAdapter(currentTrack);
 }
 
 async function initUserPicker() {
@@ -170,8 +186,43 @@ if ('mediaSession' in navigator) {
   navigator.mediaSession.setActionHandler('nexttrack', () => playerSkip());
 }
 
+async function initSourceIndicator() {
+  try {
+    const adapters = await api('/adapters');
+    const indicator = document.querySelector('.source-indicator');
+    const hasSpotify = adapters.adapters.includes('spotify');
+    if (hasSpotify) {
+      indicator.innerHTML = `
+        <span class="source-dot source-dot-spotify"></span>
+        <span>Spotify + Local</span>
+        <a href="/auth/spotify?user=${getUser() || 'primary'}" class="connect-btn">Reconnect</a>
+      `;
+    } else {
+      indicator.innerHTML = `
+        <span class="source-dot"></span>
+        <span>Local adapter</span>
+      `;
+    }
+  } catch {}
+}
+
+window.onSpotifyWebPlaybackSDKReady = async () => {
+  try {
+    const users = await api('/users');
+    const uid = getUser() || 'primary';
+    const user = users.find(u => u.id === uid);
+    if (user && user.adapter_config) {
+      const cfg = JSON.parse(user.adapter_config);
+      if (cfg.spotify && cfg.spotify.access_token) {
+        await player.initSpotify(cfg.spotify.access_token);
+      }
+    }
+  } catch {}
+};
+
 initSearch(playSeed);
 initUserPicker();
+initSourceIndicator();
 loadNext();
 renderWeights();
 renderHistory();

@@ -279,3 +279,12 @@
 
 .search-result-play { font-size: 11px; color: var(--shimmer-teal); opacity: 0; transition: opacity 0.15s; }
 .search-result-item:hover .search-result-play { opacity: 1; }
+
+.source-dot-spotify { background: #1db954; }
+.connect-btn {
+  font-size: 10px; color: var(--shimmer-teal); text-decoration: none;
+  border: 1px solid var(--void-elevated); border-radius: 4px;
+  padding: 2px 8px; margin-left: auto; transition: border-color 0.15s;
+}
+.connect-btn:hover { border-color: var(--shimmer-teal); }
+.external-playback .progress-track { opacity: 0.3; }

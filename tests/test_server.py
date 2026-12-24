@@ -25,8 +25,10 @@ def seeded_db(test_db):
 @pytest.fixture
 def client(seeded_db):
     import soundweave.server as srv
+    from soundweave.adapters.local import LocalAdapter
     srv._config_db_path = seeded_db
     srv.engines.clear()
+    srv.registry.register("local", LocalAdapter(seeded_db))
     transport = ASGITransport(app=srv.app)
     yield AsyncClient(transport=transport, base_url="http://test")
     srv.engines.clear()
@@ -63,6 +65,15 @@ async def test_next_track_default_user(client):
     assert resp.status_code == 200
     data = resp.json()
     assert "track" in data
+
+
+@pytest.mark.asyncio
+async def test_playback_info_local(client):
+    resp = await client.get("/api/playback/spotify:track:1?client_type=desktop")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["method"] == "audio_element"
+    assert "/api/audio/" in data["url"]
 
 
 @pytest.mark.asyncio

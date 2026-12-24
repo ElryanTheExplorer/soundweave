@@ -9,6 +9,10 @@ export class Player {
     this.onEnded = null;
     this.onTimeUpdate = null;
     this.onError = null;
+    this.activeMethod = 'audio_element';
+    this.spotifyPlayer = null;
+    this.spotifyDeviceId = null;
+    this.spotifyToken = null;
 
     this.audio.addEventListener('timeupdate', () => {
       if (!this.audio.duration) return;
@@ -126,6 +130,50 @@ export class Player {
       artist: track.artists || '',
       album: track.album || '',
     });
+  }
+
+  loadUrl(url) {
+    this.activeMethod = 'audio_element';
+    this.audio.src = url;
+    this.audio.load();
+    this.play();
+  }
+
+  async initSpotify(token) {
+    if (!window.Spotify) return;
+    this.spotifyToken = token;
+    this.spotifyPlayer = new window.Spotify.Player({
+      name: 'SoundWeave',
+      getOAuthToken: cb => cb(this.spotifyToken),
+      volume: this.audio.volume,
+    });
+    this.spotifyPlayer.addListener('ready', ({ device_id }) => {
+      this.spotifyDeviceId = device_id;
+    });
+    this.spotifyPlayer.addListener('player_state_changed', state => {
+      if (!state) return;
+      if (state.paused && state.position === 0 && state.track_window.previous_tracks.length > 0) {
+        if (this.onEnded) this.onEnded();
+      }
+    });
+    await this.spotifyPlayer.connect();
+  }
+
+  async playSpotify(uri) {
+    if (!this.spotifyDeviceId || !this.spotifyToken) return;
+    this.activeMethod = 'spotify_sdk';
+    this.audio.pause();
+    this.audio.src = '';
+    await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${this.spotifyDeviceId}`, {
+      method: 'PUT',
+      headers: {
+        'Authorization': `Bearer ${this.spotifyToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ uris: [uri] }),
+    });
+    this.playing = true;
+    document.getElementById('play-btn').innerHTML = '&#9646;&#9646;';
   }
 
   _initMediaSession() {
