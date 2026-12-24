@@ -7,6 +7,10 @@ mutagen>=1.47.0
 aiofiles>=23.0.0
 jinja2>=3.1.0
 
+pytest>=7.0.0
+httpx>=0.25.0
+pytest-asyncio>=0.21.0
+
 # v2: optional — install for local audio analysis
 # essentia-tensorflow    # pip install essentia-tensorflow (Linux only)
 # transformers>=4.30.0   # for MERT embeddings
