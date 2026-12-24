@@ -12,13 +12,37 @@ from .db import (
     get_db, get_play_counts, get_time_patterns, DB_PATH,
 )
 from .engine import FlowEngine
+from .auth import get_current_user, create_new_user
+from .adapters import AdapterRegistry
+from .adapters.local import LocalAdapter
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
 
-app = FastAPI(title="SoundWeave", version="2.0")
-engine: FlowEngine = None
-current_track: dict = None
+app = FastAPI(title="SoundWeave", version="3.0")
+
+engines: dict[str, FlowEngine] = {}
+current_tracks: dict[str, dict] = {}
+registry = AdapterRegistry()
+
+_config_db_path = None
+
+
+def _db_path():
+    return _config_db_path or DB_PATH
+
+
+def _get_engine(user_id: str | None = None) -> FlowEngine:
+    uid = user_id or "primary"
+    if uid not in engines:
+        db = _db_path()
+        conn = init_db(db)
+        conn.close()
+        eng = FlowEngine(db, user_id=uid)
+        eng.model.compute_stats()
+        eng.model.save_state()
+        engines[uid] = eng
+    return engines[uid]
 
 
 class EventRequest(BaseModel):
@@ -35,26 +59,50 @@ class EnergyRequest(BaseModel):
 
 class IngestRequest(BaseModel):
     path: str
-    type: str  # 'liked', 'saved_albums', 'skip_history', 'streaming_history'
+    type: str
+
+
+class CreateUserRequest(BaseModel):
+    name: str
+    display_name: str
 
 
 @app.on_event("startup")
 def startup():
-    global engine
-    conn = init_db()
+    db = _db_path()
+    conn = init_db(db)
     conn.close()
-    engine = FlowEngine()
-    engine.model.compute_stats()
-    engine.model.save_state()
-    log.info("SoundWeave v2 started — Thompson sampling, session-aware")
+    registry.register("local", LocalAdapter(db))
+    _get_engine("primary")
+    log.info("SoundWeave v3 started — adapters, multi-user, Thompson sampling")
+
+
+@app.get("/api/users")
+def list_users():
+    conn = get_db(_db_path())
+    rows = conn.execute("SELECT * FROM users").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/users")
+def create_user_endpoint(req: CreateUserRequest):
+    return create_new_user(req.name, req.display_name, _db_path())
+
+
+@app.get("/api/user/{user_id}")
+def get_user_endpoint(user_id: str):
+    user = get_current_user(user_id, _db_path())
+    return user
 
 
 @app.post("/api/ingest")
-def ingest_data(req: IngestRequest):
+def ingest_data(req: IngestRequest, user: str | None = None):
     if not os.path.exists(req.path):
         raise HTTPException(404, f"File not found: {req.path}")
 
-    conn = init_db()
+    db = _db_path()
+    conn = init_db(db)
     result = {}
 
     if req.type == "liked":
@@ -73,14 +121,15 @@ def ingest_data(req: IngestRequest):
         raise HTTPException(400, f"Unknown type: {req.type}")
 
     conn.close()
+    engine = _get_engine(user)
     engine.model.compute_stats()
     engine.model.save_state()
     return result
 
 
 @app.get("/api/stats")
-def stats():
-    conn = get_db()
+def stats(user: str | None = None):
+    conn = get_db(_db_path())
     liked = conn.execute("SELECT COUNT(*) as n FROM tracks WHERE source = 'liked'").fetchone()["n"]
     saved = conn.execute("SELECT COUNT(*) as n FROM tracks WHERE source = 'saved_album'").fetchone()["n"]
     events = conn.execute("SELECT COUNT(*) as n FROM events").fetchone()["n"]
@@ -99,6 +148,7 @@ def stats():
         pass
 
     conn.close()
+    engine = _get_engine(user)
     return {
         "liked_tracks": liked,
         "saved_album_tracks": saved,
@@ -111,20 +161,24 @@ def stats():
 
 
 @app.get("/api/next")
-def next_track():
-    global current_track
-    pick, explanation = engine.pick_next(current_track)
-    current_track = pick
+def next_track(user: str | None = None):
+    engine = _get_engine(user)
+    uid = user or "primary"
+    pick, explanation = engine.pick_next(current_tracks.get(uid))
+    current_tracks[uid] = pick
     return {"track": pick, "explanation": explanation}
 
 
 @app.get("/api/queue")
-def get_queue(n: int = 5):
-    return engine.get_queue(current_track, n)
+def get_queue(n: int = 5, user: str | None = None):
+    engine = _get_engine(user)
+    uid = user or "primary"
+    return engine.get_queue(current_tracks.get(uid), n)
 
 
 @app.post("/api/event")
-def record_event(req: EventRequest):
+def record_event(req: EventRequest, user: str | None = None):
+    engine = _get_engine(user)
     engine.record_event(
         req.track_uri, req.event_type,
         req.position_ms, req.duration_ms, req.context,
@@ -136,29 +190,33 @@ def record_event(req: EventRequest):
 
 
 @app.post("/api/energy")
-def set_energy(req: EnergyRequest):
+def set_energy(req: EnergyRequest, user: str | None = None):
+    engine = _get_engine(user)
     engine.set_energy_slope(req.slope)
     return {"energy_slope": req.slope}
 
 
 @app.get("/api/model")
-def model_state():
+def model_state(user: str | None = None):
+    engine = _get_engine(user)
     return engine.get_model_state()
 
 
 @app.get("/api/exploration")
-def exploration_stats():
+def exploration_stats(user: str | None = None):
+    engine = _get_engine(user)
     return engine.model.get_exploration_stats()
 
 
 @app.get("/api/explain/{track_uri:path}")
-def explain_track(track_uri: str):
-    conn = get_db()
+def explain_track(track_uri: str, user: str | None = None):
+    conn = get_db(_db_path())
     track = conn.execute("SELECT * FROM tracks WHERE uri = ?", (track_uri,)).fetchone()
     conn.close()
     if not track:
         raise HTTPException(404, "Track not found")
     track = dict(track)
+    engine = _get_engine(user)
     score = engine.model.score_track(track)
     sampled = engine.model.sample_score(track)
     contributions = engine.model.explain_score(track)
@@ -172,7 +230,7 @@ def explain_track(track_uri: str):
 
 @app.get("/api/search")
 def search_tracks(q: str, limit: int = 20):
-    conn = get_db()
+    conn = get_db(_db_path())
     rows = conn.execute(
         "SELECT * FROM tracks WHERE title LIKE ? OR artists LIKE ? LIMIT ?",
         (f"%{q}%", f"%{q}%", limit),
@@ -182,37 +240,46 @@ def search_tracks(q: str, limit: int = 20):
 
 
 @app.get("/api/play/{track_uri:path}")
-def play_track(track_uri: str):
-    """Set a specific track as current."""
-    global current_track
-    conn = get_db()
+def play_track(track_uri: str, user: str | None = None):
+    engine = _get_engine(user)
+    uid = user or "primary"
+    conn = get_db(_db_path())
     track = conn.execute(
         "SELECT * FROM tracks WHERE uri = ?", (track_uri,)
     ).fetchone()
     conn.close()
     if not track:
         raise HTTPException(404, "Track not found")
-    current_track = dict(track)
-    engine.recently_played.append(current_track["uri"])
-    return {"track": current_track}
+    current_tracks[uid] = dict(track)
+    engine.recently_played.append(current_tracks[uid]["uri"])
+    return {"track": current_tracks[uid]}
 
 
 @app.get("/api/history")
-def event_history(limit: int = 50):
-    conn = get_db()
-    rows = conn.execute(
-        """SELECT e.*, t.title, t.artists
-        FROM events e LEFT JOIN tracks t ON e.track_uri = t.uri
-        ORDER BY e.timestamp DESC LIMIT ?""",
-        (limit,),
-    ).fetchall()
+def event_history(limit: int = 50, user: str | None = None):
+    conn = get_db(_db_path())
+    if user:
+        rows = conn.execute(
+            """SELECT e.*, t.title, t.artists
+            FROM events e LEFT JOIN tracks t ON e.track_uri = t.uri
+            WHERE e.user_id = ?
+            ORDER BY e.timestamp DESC LIMIT ?""",
+            (user, limit),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """SELECT e.*, t.title, t.artists
+            FROM events e LEFT JOIN tracks t ON e.track_uri = t.uri
+            ORDER BY e.timestamp DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
 
 @app.get("/api/play-counts")
 def play_counts(limit: int = 50):
-    conn = get_db()
+    conn = get_db(_db_path())
     counts = get_play_counts(conn)
     conn.close()
     return counts[:limit]
@@ -220,26 +287,31 @@ def play_counts(limit: int = 50):
 
 @app.get("/api/time-patterns")
 def time_patterns():
-    conn = get_db()
+    conn = get_db(_db_path())
     patterns = get_time_patterns(conn)
     conn.close()
     return patterns
 
 
 @app.get("/api/sessions")
-def list_sessions(limit: int = 20):
-    conn = get_db()
-    rows = conn.execute(
-        "SELECT * FROM sessions ORDER BY started_at DESC LIMIT ?",
-        (limit,),
-    ).fetchall()
+def list_sessions(limit: int = 20, user: str | None = None):
+    conn = get_db(_db_path())
+    if user:
+        rows = conn.execute(
+            "SELECT * FROM sessions WHERE user_id = ? ORDER BY started_at DESC LIMIT ?",
+            (user, limit),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM sessions ORDER BY started_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
 
 @app.post("/api/analyze")
 def trigger_analysis(background_tasks: BackgroundTasks, limit: int = 10):
-    """Trigger background audio analysis for tracks with local files."""
     from .analyze import analyze_library
     background_tasks.add_task(analyze_library, limit=limit)
     return {"status": "started", "limit": limit}
@@ -247,7 +319,6 @@ def trigger_analysis(background_tasks: BackgroundTasks, limit: int = 10):
 
 @app.post("/api/analyze/mert-backfill")
 def trigger_mert_backfill(background_tasks: BackgroundTasks, limit: int = 50):
-    """MERT-only backfill for tracks already analyzed but missing embeddings."""
     from .analyze import backfill_mert
     background_tasks.add_task(backfill_mert, limit=limit)
     return {"status": "started", "limit": limit}
@@ -255,7 +326,6 @@ def trigger_mert_backfill(background_tasks: BackgroundTasks, limit: int = 50):
 
 @app.post("/api/musicbrainz/enrich")
 def trigger_musicbrainz(background_tasks: BackgroundTasks, limit: int = 100):
-    """Trigger background MusicBrainz ISRC lookup."""
     from .musicbrainz import enrich_library
     background_tasks.add_task(enrich_library, limit=limit)
     return {"status": "started", "limit": limit}
@@ -263,7 +333,6 @@ def trigger_musicbrainz(background_tasks: BackgroundTasks, limit: int = 100):
 
 @app.get("/api/ledger")
 def ledger_summary():
-    """Artist payment ledger summary."""
     from .ledger import get_ledger_summary, compute_artist_debts
     compute_artist_debts()
     return get_ledger_summary()
@@ -271,7 +340,6 @@ def ledger_summary():
 
 @app.get("/api/ledger/unpaid")
 def ledger_unpaid(limit: int = 50):
-    """Artists sorted by outstanding balance."""
     from .ledger import get_unpaid_artists
     return get_unpaid_artists(limit=limit)
 
@@ -280,7 +348,6 @@ def ledger_unpaid(limit: int = 50):
 def ledger_purchase(artist: str, amount: float, album: str = "",
                     purchase_type: str = "album", platform: str = "",
                     format: str = "flac"):
-    """Record a purchase."""
     from .ledger import record_purchase
     record_purchase(artist=artist, album=album, amount=amount,
                     purchase_type=purchase_type, platform=platform,
@@ -290,7 +357,7 @@ def ledger_purchase(artist: str, amount: float, album: str = "",
 
 @app.get("/api/audio/{track_uri:path}")
 def serve_audio(track_uri: str):
-    conn = get_db()
+    conn = get_db(_db_path())
     track = conn.execute(
         "SELECT local_path FROM tracks WHERE uri = ?", (track_uri,)
     ).fetchone()
@@ -301,6 +368,11 @@ def serve_audio(track_uri: str):
     if not os.path.exists(path):
         raise HTTPException(404, "File not found on disk")
     return FileResponse(path)
+
+
+@app.get("/api/adapters")
+def list_adapters():
+    return {"adapters": registry.list()}
 
 
 @app.get("/", response_class=HTMLResponse)
