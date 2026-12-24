@@ -1,5 +1,6 @@
 import os
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
@@ -21,13 +22,12 @@ from .config import Config
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
 
-app = FastAPI(title="SoundWeave", version="3.0")
-
 engines: dict[str, FlowEngine] = {}
 current_tracks: dict[str, dict] = {}
 registry = AdapterRegistry()
 
 _config_db_path = None
+_spotify_adapter: SpotifyAdapter | None = None
 
 
 def _db_path():
@@ -45,6 +45,26 @@ def _get_engine(user_id: str | None = None) -> FlowEngine:
         eng.model.save_state()
         engines[uid] = eng
     return engines[uid]
+
+
+@asynccontextmanager
+async def lifespan(app):
+    global _spotify_adapter
+    db = _db_path()
+    conn = init_db(db)
+    conn.close()
+    registry.register("local", LocalAdapter(db))
+    cfg = Config.load()
+    if cfg.spotify_client_id:
+        _spotify_adapter = SpotifyAdapter(cfg, db)
+        registry.register("spotify", _spotify_adapter)
+    _get_engine("primary")
+    log.info("SoundWeave v3 started — adapters, multi-user, Thompson sampling")
+    yield
+    engines.clear()
+
+
+app = FastAPI(title="SoundWeave", version="3.0", lifespan=lifespan)
 
 
 class EventRequest(BaseModel):
@@ -67,24 +87,6 @@ class IngestRequest(BaseModel):
 class CreateUserRequest(BaseModel):
     name: str
     display_name: str
-
-
-_spotify_adapter: SpotifyAdapter | None = None
-
-
-@app.on_event("startup")
-def startup():
-    global _spotify_adapter
-    db = _db_path()
-    conn = init_db(db)
-    conn.close()
-    registry.register("local", LocalAdapter(db))
-    cfg = Config.load()
-    if cfg.spotify_client_id:
-        _spotify_adapter = SpotifyAdapter(cfg, db)
-        registry.register("spotify", _spotify_adapter)
-    _get_engine("primary")
-    log.info("SoundWeave v3 started — adapters, multi-user, Thompson sampling")
 
 
 @app.get("/api/users")

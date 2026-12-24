@@ -1,0 +1,10 @@
+[Unit]
+Description=SoundWeave library loudness normalization
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/media/elryan/The Arxives/TAoTE/Artificing/Coding/Projects/soundweave/tools/normalize-library.sh
+Nice=19
+IOSchedulingClass=idle
+Environment=PATH=/home/elryan/.local/share/virtualenvs/60DRW-m8kefpCe/bin:/usr/local/bin:/usr/bin
