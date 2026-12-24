@@ -288,3 +288,4 @@
 }
 .connect-btn:hover { border-color: var(--shimmer-teal); }
 .external-playback .progress-track { opacity: 0.3; }
+.spotify-attribution { font-size: 9px; color: var(--bone-muted); padding: 0 12px; white-space: nowrap; }

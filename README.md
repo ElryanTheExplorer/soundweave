@@ -68,14 +68,45 @@ uvicorn soundweave.server:app --host 0.0.0.0 --port 8400
 
 Open http://localhost:8400
 
+## Architecture (v3)
+
+- **Adapter pattern** — source-agnostic `MusicAdapter` ABC. Local files and Spotify ship built-in; new sources (YouTube, Bandcamp) plug in by implementing five methods. See [soundweave/adapters/README.md](soundweave/adapters/README.md).
+- **Multi-user** — shared track catalog, per-user taste models. Each user gets their own Thompson sampling state, event history, and library.
+- **ES modules frontend** — no build step, no bundler. Modular JS/CSS served as static files.
+- **Spotify Web Playback SDK** — desktop playback through the browser; Connect fallback for mobile.
+
 ## Stack
 
-- **Backend**: Python, FastAPI, SQLite
-- **Frontend**: vanilla HTML/CSS/JS (single page, no build step)
+- **Backend**: Python, FastAPI, SQLite (WAL mode)
+- **Frontend**: vanilla HTML/CSS/JS (ES modules, no build step)
 - **Learning**: Thompson sampling with per-feature Bayesian updates — uncertainty shrinks with observations, floors at 0.3
 - **Audio features**: Spotify CSV import, with local extraction via Essentia (~127 descriptors) and MERT-v1-95M embeddings
 - **Metadata**: MusicBrainz ISRC lookup for open community tags and artist credits
 - **Research**: corpus-backed design — [docs/RESEARCH.md](docs/RESEARCH.md)
+
+## Spotify setup (optional)
+
+1. Create a [Spotify Developer app](https://developer.spotify.com/dashboard)
+2. Set the redirect URI to `http://localhost:8400/callback`
+3. Configure via environment or `config.json`:
+
+```bash
+export SOUNDWEAVE_SPOTIFY_CLIENT_ID=your_client_id
+export SOUNDWEAVE_SPOTIFY_CLIENT_SECRET=your_client_secret
+export SOUNDWEAVE_SPOTIFY_REDIRECT_URI=http://localhost:8400/callback
+```
+
+Or create `config.json` in the project root:
+
+```json
+{
+  "spotify_client_id": "your_client_id",
+  "spotify_client_secret": "your_client_secret",
+  "spotify_redirect_uri": "http://localhost:8400/callback"
+}
+```
+
+4. Click "Connect Spotify" in the sidebar to authorize
 
 ## Roadmap
 
@@ -86,6 +117,10 @@ Open http://localhost:8400
 - [x] Local audio feature extraction pipeline (Essentia + MERT)
 - [x] MusicBrainz metadata enrichment
 - [x] Artist payment ledger
+- [x] Source-agnostic adapter pattern (v3)
+- [x] Multi-user support (v3)
+- [x] Spotify Web Playback SDK integration (v3)
+- [x] ES module frontend with three-column layout (v3)
 - [ ] Audio playback with crossfade transitions
 - [ ] Physiological signal integration (heart rate, motion from wearables)
 - [ ] Mood correlation (sentiment from conversation / wearable context)

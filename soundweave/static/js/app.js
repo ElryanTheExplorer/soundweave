@@ -197,6 +197,8 @@ async function initSourceIndicator() {
         <span>Spotify + Local</span>
         <a href="/auth/spotify?user=${getUser() || 'primary'}" class="connect-btn">Reconnect</a>
       `;
+      const attr = document.getElementById('spotify-attribution');
+      if (attr) attr.style.display = '';
     } else {
       indicator.innerHTML = `
         <span class="source-dot"></span>
