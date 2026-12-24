@@ -28,6 +28,36 @@
 </header>
 
 <main>
+  <div class="sidebar">
+    <div class="user-picker" id="user-picker">
+      <span style="font-size:16px">&#9835;</span>
+      <select id="user-select"><option value="primary">Primary</option></select>
+    </div>
+
+    <div>
+      <div class="sidebar-section-title">Navigate</div>
+      <div class="sidebar-nav">
+        <div class="sidebar-nav-item active" data-section="playing">Now Playing</div>
+        <div class="sidebar-nav-item" data-section="library">Library</div>
+        <div class="sidebar-nav-item" data-section="history">History</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="sidebar-section-title">Queue</div>
+      <div class="queue-list" id="queue-list">
+        <div class="empty-state">Loading queue...</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="source-indicator">
+        <span class="source-dot"></span>
+        <span>Local adapter</span>
+      </div>
+    </div>
+  </div>
+
   <div class="panel">
     <div class="now-playing">
       <div>
@@ -66,12 +96,6 @@
         </div>
       </div>
 
-      <div>
-        <div class="section-label">Queue</div>
-        <div class="queue-list" id="queue-list">
-          <div class="empty-state">Loading queue...</div>
-        </div>
-      </div>
     </div>
   </div>
 

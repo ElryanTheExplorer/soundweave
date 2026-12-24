@@ -131,26 +131,22 @@ async function playSeed(uri) {
 }
 
 async function initUserPicker() {
-  const headerEl = document.querySelector('header .stats-bar');
+  const select = document.getElementById('user-select');
   try {
     const users = await api('/users');
-    if (users.length > 1) {
-      const current = getUser() || 'primary';
-      const select = document.createElement('select');
-      select.style.cssText = 'font-family:var(--font-mono);font-size:11px;background:var(--void);color:var(--bone-soft);border:1px solid var(--void-border);border-radius:4px;padding:2px 6px;margin-left:8px';
-      users.forEach(u => {
-        const opt = document.createElement('option');
-        opt.value = u.id;
-        opt.textContent = u.display_name || u.name;
-        if (u.id === current) opt.selected = true;
-        select.appendChild(opt);
-      });
-      select.addEventListener('change', () => {
-        setUser(select.value);
-        location.reload();
-      });
-      headerEl.appendChild(select);
-    }
+    const current = getUser() || 'primary';
+    select.innerHTML = '';
+    users.forEach(u => {
+      const opt = document.createElement('option');
+      opt.value = u.id;
+      opt.textContent = u.display_name || u.name;
+      if (u.id === current) opt.selected = true;
+      select.appendChild(opt);
+    });
+    select.addEventListener('change', () => {
+      setUser(select.value);
+      location.reload();
+    });
   } catch (e) {}
 }
 
