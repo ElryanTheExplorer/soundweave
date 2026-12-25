@@ -54,7 +54,7 @@ fun ArtistDetailScreen(
             }
 
             var lastAlbum = ""
-            items(tracks.sortedBy { it.album ?: "" }, key = { it.uri }) { track ->
+            items(tracks.sortedWith(compareBy({ it.album ?: "" }, { it.discNumber }, { it.trackNumber })), key = { it.uri }) { track ->
                 val album = track.album ?: ""
                 if (album != lastAlbum && album.isNotEmpty()) {
                     lastAlbum = album

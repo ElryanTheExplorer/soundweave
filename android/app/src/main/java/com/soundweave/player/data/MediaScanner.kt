@@ -23,6 +23,8 @@ class MediaScanner(private val context: Context) {
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.DATA,
             MediaStore.Audio.Media.YEAR,
+            MediaStore.Audio.Media.TRACK,
+            MediaStore.Audio.Media.CD_TRACK_NUMBER,
         )
 
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
@@ -41,6 +43,7 @@ class MediaScanner(private val context: Context) {
             val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
             val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+            val trackCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
@@ -49,6 +52,10 @@ class MediaScanner(private val context: Context) {
                 val album = cursor.getString(albumCol)
                 val duration = cursor.getInt(durationCol)
                 val path = cursor.getString(dataCol) ?: continue
+                // TRACK column encodes disc*1000 + track (e.g. 2003 = disc 2 track 3)
+                val rawTrack = cursor.getInt(trackCol)
+                val discNum = if (rawTrack >= 1000) rawTrack / 1000 else 0
+                val trackNum = if (rawTrack >= 1000) rawTrack % 1000 else rawTrack
 
                 val contentUri = ContentUris.withAppendedId(
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id,
@@ -60,6 +67,8 @@ class MediaScanner(private val context: Context) {
                     album = album,
                     artists = artist,
                     durationMs = duration,
+                    trackNumber = trackNum,
+                    discNumber = discNum,
                     localPath = path,
                     source = "local",
                 )

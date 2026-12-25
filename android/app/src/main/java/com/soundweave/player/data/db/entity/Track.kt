@@ -11,6 +11,8 @@ data class Track(
     val artists: String? = null,
     val releaseDate: String? = null,
     val durationMs: Int = 0,
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0,
     val explicit: Boolean = false,
     val source: String = "local",
     val localPath: String? = null,

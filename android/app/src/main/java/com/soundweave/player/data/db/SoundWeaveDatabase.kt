@@ -13,7 +13,7 @@ import com.soundweave.player.data.db.entity.Track
 
 @Database(
     entities = [Track::class, ArtistTrack::class, Playlist::class, PlaylistTrack::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class SoundWeaveDatabase : RoomDatabase() {

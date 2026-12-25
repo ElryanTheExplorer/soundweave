@@ -23,7 +23,7 @@ interface TrackDao {
         SELECT DISTINCT t.* FROM tracks t
         INNER JOIN artist_tracks at2 ON t.uri = at2.trackUri
         WHERE at2.artistName = :artist AND t.localPath IS NOT NULL
-        ORDER BY t.album, t.title
+        ORDER BY t.album, t.discNumber, t.trackNumber, t.title
     """)
     fun tracksByArtist(artist: String): Flow<List<Track>>
 
@@ -46,7 +46,7 @@ interface TrackDao {
     """)
     fun albumsByArtist(artist: String): Flow<List<String>>
 
-    @Query("SELECT * FROM tracks WHERE localPath IS NOT NULL AND album = :album ORDER BY title")
+    @Query("SELECT * FROM tracks WHERE localPath IS NOT NULL AND album = :album ORDER BY discNumber, trackNumber, title")
     fun tracksByAlbum(album: String): Flow<List<Track>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
