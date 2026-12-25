@@ -18,7 +18,10 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from soundweave.db import init_db, ingest_csv, ingest_skip_history, ingest_streaming_history
+from soundweave.db import (
+    init_db, ingest_csv, ingest_skip_history, ingest_streaming_history,
+    ingest_playlists_gdpr, ingest_followed_artists_gdpr, ingest_extended_streaming_dir,
+)
 from soundweave.preference import PreferenceModel
 
 
@@ -32,6 +35,7 @@ def main():
     parser.add_argument("--musicbrainz", action="store_true", help="Run MusicBrainz ISRC lookup")
     parser.add_argument("--analyze", action="store_true", help="Run local audio analysis")
     parser.add_argument("--limit", type=int, default=None, help="Limit items to process")
+    parser.add_argument("--gdpr-dir", help="Root dir of extracted Spotify GDPR export")
     parser.add_argument("--auto", action="store_true", help="Auto-detect files in ~/Downloads")
     args = parser.parse_args()
 
@@ -69,6 +73,19 @@ def main():
         imported, events = ingest_streaming_history(conn, args.streaming_history)
         print(f"  Imported: {imported} entries, Created: {events} events")
 
+    if args.gdpr_dir:
+        gdpr = Path(args.gdpr_dir)
+        print(f"Ingesting GDPR export from {gdpr}...")
+
+        playlists, ptracks = ingest_playlists_gdpr(conn, gdpr)
+        print(f"  Playlists: {playlists} new, {ptracks} track entries")
+
+        artists = ingest_followed_artists_gdpr(conn, gdpr)
+        print(f"  Followed artists: {artists}")
+
+        streams, sevents = ingest_extended_streaming_dir(conn, gdpr)
+        print(f"  Streaming history: {streams} entries, {sevents} events")
+
     if args.streaming_history_dir:
         d = Path(args.streaming_history_dir)
         files = sorted(d.glob("**/StreamingHistory_music_*.json"))
@@ -89,8 +106,12 @@ def main():
 
     liked = conn.execute("SELECT COUNT(*) as n FROM tracks WHERE source = 'liked'").fetchone()["n"]
     saved = conn.execute("SELECT COUNT(*) as n FROM tracks WHERE source = 'saved_album'").fetchone()["n"]
+    playlist = conn.execute("SELECT COUNT(*) as n FROM tracks WHERE source = 'playlist'").fetchone()["n"]
     events = conn.execute("SELECT COUNT(*) as n FROM events").fetchone()["n"]
-    print(f"\nDatabase: {liked} liked, {saved} saved_album, {events} events")
+    playlists = conn.execute("SELECT COUNT(*) as n FROM playlists").fetchone()["n"]
+    streams = conn.execute("SELECT COUNT(*) as n FROM streaming_history").fetchone()["n"]
+    print(f"\nDatabase: {liked} liked, {saved} saved_album, {playlist} playlist-only tracks")
+    print(f"  {playlists} playlists, {events} events, {streams} streaming history")
 
     conn.close()
 

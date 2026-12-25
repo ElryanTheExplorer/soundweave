@@ -119,6 +119,50 @@ CREATE TABLE IF NOT EXISTS streaming_history (
     FOREIGN KEY (matched_uri) REFERENCES tracks(uri)
 );
 
+CREATE TABLE IF NOT EXISTS playlists (
+    id TEXT PRIMARY KEY,       -- spotify URI or generated slug
+    name TEXT NOT NULL,
+    description TEXT,
+    track_count INTEGER DEFAULT 0,
+    last_modified TEXT,
+    is_collaborative INTEGER DEFAULT 0,
+    followers INTEGER DEFAULT 0,
+    snapshot TEXT,              -- for change detection
+    user_id TEXT,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+    playlist_id TEXT NOT NULL,
+    track_uri TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    added_at TEXT,
+    added_by TEXT,
+    PRIMARY KEY (playlist_id, track_uri),
+    FOREIGN KEY (playlist_id) REFERENCES playlists(id),
+    FOREIGN KEY (track_uri) REFERENCES tracks(uri)
+);
+
+CREATE INDEX IF NOT EXISTS idx_playlist_tracks_uri ON playlist_tracks(track_uri);
+CREATE INDEX IF NOT EXISTS idx_playlists_user ON playlists(user_id);
+
+CREATE TABLE IF NOT EXISTS followed_artists (
+    artist_uri TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    user_id TEXT,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS artist_tracks (
+    artist_name TEXT NOT NULL,
+    track_uri TEXT NOT NULL,
+    PRIMARY KEY (artist_name, track_uri),
+    FOREIGN KEY (track_uri) REFERENCES tracks(uri)
+);
+
+CREATE INDEX IF NOT EXISTS idx_artist_tracks_name ON artist_tracks(artist_name);
+CREATE INDEX IF NOT EXISTS idx_artist_tracks_uri ON artist_tracks(track_uri);
+
 CREATE TABLE IF NOT EXISTS model_state (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -223,6 +267,14 @@ def _run_migrations(conn):
 
     # v3: backfill NULL user_id to "primary" and populate user_tracks
     _backfill_multiuser(conn)
+
+    # v3: populate artist_tracks junction if empty
+    try:
+        n = conn.execute("SELECT COUNT(*) FROM artist_tracks").fetchone()[0]
+        if n == 0:
+            rebuild_artist_tracks(conn)
+    except sqlite3.OperationalError:
+        pass
 
     # create sessions table if missing
     conn.execute("""
@@ -352,6 +404,7 @@ def ingest_csv(conn, csv_path, source):
                 skipped += 1
                 continue
 
+            artists_str = row.get("Artist Name(s)", "")
             conn.execute(
                 """INSERT INTO tracks (
                     uri, isrc, title, album, artists, release_date,
@@ -366,7 +419,7 @@ def ingest_csv(conn, csv_path, source):
                     row.get("ISRC", ""),
                     row.get("Track Name", "Unknown"),
                     row.get("Album Name", ""),
-                    row.get("Artist Name(s)", ""),
+                    artists_str,
                     row.get("Release Date", ""),
                     safe_int(row.get("Duration (ms)")),
                     safe_int(row.get("Popularity")),
@@ -391,6 +444,13 @@ def ingest_csv(conn, csv_path, source):
                     normalize_bpm(tempo),
                 ),
             )
+            for artist in artists_str.split(";"):
+                artist = artist.strip()
+                if artist:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO artist_tracks (artist_name, track_uri) VALUES (?, ?)",
+                        (artist, uri),
+                    )
             inserted += 1
 
         conn.commit()
@@ -520,6 +580,228 @@ def ingest_streaming_history(conn, json_path):
 
     conn.commit()
     return imported, events_created
+
+
+def rebuild_artist_tracks(conn):
+    """Populate artist_tracks junction table from tracks.artists field."""
+    conn.execute("DELETE FROM artist_tracks")
+    rows = conn.execute(
+        "SELECT uri, artists FROM tracks WHERE artists IS NOT NULL AND artists != ''"
+    ).fetchall()
+    batch = []
+    for row in rows:
+        uri = row["uri"]
+        for artist in row["artists"].split(";"):
+            artist = artist.strip()
+            if artist:
+                batch.append((artist, uri))
+    if batch:
+        conn.executemany(
+            "INSERT OR IGNORE INTO artist_tracks (artist_name, track_uri) VALUES (?, ?)",
+            batch,
+        )
+    conn.commit()
+    return len(batch)
+
+
+def ingest_playlists_gdpr(conn, gdpr_dir, user_id=None):
+    """Ingest playlists from Spotify GDPR export (Playlist1-N.json)."""
+    gdpr_dir = Path(gdpr_dir)
+    user_id = user_id or DEFAULT_USER
+
+    playlist_files = sorted(gdpr_dir.glob("**/Playlist*.json"))
+    if not playlist_files:
+        return 0, 0
+
+    total_playlists = 0
+    total_tracks = 0
+
+    for pf in playlist_files:
+        with open(pf, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        for pl in data.get("playlists", []):
+            name = pl.get("name", "Untitled")
+            items = pl.get("items", [])
+            if not items:
+                continue
+
+            last_modified = pl.get("lastModifiedDate", "")
+            followers = pl.get("numberOfFollowers", 0)
+            is_collab = 1 if pl.get("collaborators") else 0
+
+            playlist_id = f"gdpr:{name}:{last_modified}"
+
+            existing = conn.execute(
+                "SELECT id FROM playlists WHERE id = ?", (playlist_id,)
+            ).fetchone()
+            if existing:
+                continue
+
+            conn.execute(
+                """INSERT INTO playlists (id, name, track_count, last_modified,
+                   is_collaborative, followers, user_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (playlist_id, name, len(items), last_modified,
+                 is_collab, followers, user_id),
+            )
+            total_playlists += 1
+
+            for pos, item in enumerate(items):
+                track = item.get("track", {})
+                track_uri = track.get("trackUri", "")
+                if not track_uri:
+                    continue
+
+                track_name = track.get("trackName", "")
+                artist_name = track.get("artistName", "")
+                album_name = track.get("albumName", "")
+                added_date = item.get("addedDate", "")
+
+                if not conn.execute(
+                    "SELECT 1 FROM tracks WHERE uri = ?", (track_uri,)
+                ).fetchone():
+                    conn.execute(
+                        """INSERT OR IGNORE INTO tracks
+                           (uri, title, album, artists, source)
+                        VALUES (?, ?, ?, ?, 'playlist')""",
+                        (track_uri, track_name, album_name, artist_name),
+                    )
+
+                conn.execute(
+                    """INSERT OR IGNORE INTO playlist_tracks
+                       (playlist_id, track_uri, position, added_at)
+                    VALUES (?, ?, ?, ?)""",
+                    (playlist_id, track_uri, pos, added_date),
+                )
+                total_tracks += 1
+
+    conn.commit()
+    return total_playlists, total_tracks
+
+
+def ingest_followed_artists_gdpr(conn, gdpr_dir, user_id=None):
+    """Ingest followed artists from YourLibrary.json."""
+    gdpr_dir = Path(gdpr_dir)
+    user_id = user_id or DEFAULT_USER
+
+    lib_files = list(gdpr_dir.glob("**/YourLibrary.json"))
+    if not lib_files:
+        return 0
+
+    imported = 0
+    with open(lib_files[0], "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    for artist in data.get("artists", []):
+        uri = artist.get("uri", "")
+        name = artist.get("name", "")
+        if not uri:
+            continue
+        conn.execute(
+            "INSERT OR IGNORE INTO followed_artists (artist_uri, name, user_id) VALUES (?, ?, ?)",
+            (uri, name, user_id),
+        )
+        imported += 1
+
+    conn.commit()
+    return imported
+
+
+def ingest_extended_streaming_dir(conn, gdpr_dir, user_id=None):
+    """Ingest all Streaming_History_Audio_*.json from GDPR extended export."""
+    gdpr_dir = Path(gdpr_dir)
+    user_id = user_id or DEFAULT_USER
+
+    files = sorted(gdpr_dir.glob("**/Streaming_History_Audio_*.json"))
+    if not files:
+        return 0, 0
+
+    total_imported = 0
+    total_events = 0
+
+    existing_ts = set()
+    rows = conn.execute(
+        "SELECT timestamp, track_uri FROM streaming_history LIMIT 1"
+    ).fetchall()
+    if rows:
+        all_existing = conn.execute(
+            "SELECT timestamp || '|' || COALESCE(track_uri,'') FROM streaming_history"
+        ).fetchall()
+        existing_ts = {r[0] for r in all_existing}
+
+    for f in files:
+        with open(f, "r", encoding="utf-8") as fh:
+            entries = json.load(fh)
+
+        batch = []
+        for entry in entries:
+            ts = entry.get("ts", "")
+            track_uri = entry.get("spotify_track_uri", "")
+            dedup_key = f"{ts}|{track_uri or ''}"
+            if dedup_key in existing_ts:
+                continue
+            existing_ts.add(dedup_key)
+
+            track_name = entry.get("master_metadata_track_name", "")
+            artist_name = entry.get("master_metadata_album_artist_name", "")
+            album_name = entry.get("master_metadata_album_album_name", "")
+            ms_played = entry.get("ms_played", 0)
+            reason_start = entry.get("reason_start", "")
+            reason_end = entry.get("reason_end", "")
+            shuffle = 1 if entry.get("shuffle") else 0
+            skipped = 1 if entry.get("skipped") else 0
+            platform = entry.get("platform", "")
+
+            if not track_name and not track_uri:
+                continue
+
+            matched_uri = None
+            play_ratio = None
+            if track_uri:
+                match = conn.execute(
+                    "SELECT uri, duration_ms FROM tracks WHERE uri = ?", (track_uri,)
+                ).fetchone()
+                if match:
+                    matched_uri = match["uri"]
+                    if match["duration_ms"] and match["duration_ms"] > 0:
+                        play_ratio = ms_played / match["duration_ms"]
+
+            batch.append((
+                ts, track_name, artist_name, album_name, ms_played,
+                track_uri, reason_start, reason_end, shuffle, skipped,
+                platform, play_ratio, matched_uri, user_id,
+            ))
+
+            if matched_uri and ms_played > 5000:
+                if skipped or reason_end == "fwdbtn":
+                    event_type = "skip_early" if (play_ratio and play_ratio < 0.25) else "skip_late"
+                elif play_ratio and play_ratio > 0.8:
+                    event_type = "full_play"
+                else:
+                    event_type = None
+
+                if event_type:
+                    conn.execute(
+                        """INSERT INTO events (timestamp, track_uri, event_type,
+                           position_ms, duration_ms, user_id)
+                        VALUES (?, ?, ?, ?, ?, ?)""",
+                        (ts, matched_uri, event_type, ms_played, None, user_id),
+                    )
+                    total_events += 1
+
+        conn.executemany(
+            """INSERT INTO streaming_history (
+                timestamp, track_name, artist_name, album_name,
+                ms_played, track_uri, reason_start, reason_end,
+                shuffle, skipped, platform, play_ratio, matched_uri, user_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            batch,
+        )
+        total_imported += len(batch)
+
+    conn.commit()
+    return total_imported, total_events
 
 
 def get_play_counts(conn):
