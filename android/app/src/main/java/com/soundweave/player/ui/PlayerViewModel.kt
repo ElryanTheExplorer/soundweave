@@ -2,7 +2,11 @@ package com.soundweave.player.ui
 
 import android.app.Application
 import android.content.ComponentName
+import android.database.ContentObserver
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
@@ -37,6 +41,22 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private var controller: MediaController? = null
 
+    private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            if (_scanState.value is ScanState.Ready) {
+                syncInBackground()
+            }
+        }
+    }
+
+    init {
+        getApplication<Application>().contentResolver.registerContentObserver(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            true,
+            mediaObserver,
+        )
+    }
+
     fun connectToService() {
         val ctx = getApplication<Application>()
         val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
@@ -54,11 +74,25 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }, MoreExecutors.directExecutor())
     }
 
-    fun scanLibrary() {
+    fun loadLibrary() {
         viewModelScope.launch {
-            _scanState.value = ScanState.Scanning
-            val count = scanner.scan()
-            _scanState.value = ScanState.Done(count)
+            val cached = db.trackDao().playableCount()
+            if (cached > 0) {
+                _scanState.value = ScanState.Ready
+                syncInBackground()
+            } else {
+                _scanState.value = ScanState.Scanning
+                val count = scanner.scan()
+                _scanState.value = ScanState.Ready
+            }
+        }
+    }
+
+    private fun syncInBackground() {
+        viewModelScope.launch {
+            _scanState.value = ScanState.BackgroundSync
+            scanner.scan()
+            _scanState.value = ScanState.Ready
         }
     }
 
@@ -99,6 +133,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        getApplication<Application>().contentResolver.unregisterContentObserver(mediaObserver)
         controller?.release()
         super.onCleared()
     }
@@ -120,5 +155,6 @@ private fun Track.toMediaItem(): MediaItem =
 sealed class ScanState {
     data object Idle : ScanState()
     data object Scanning : ScanState()
-    data class Done(val count: Int) : ScanState()
+    data object BackgroundSync : ScanState()
+    data object Ready : ScanState()
 }

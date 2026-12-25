@@ -68,7 +68,7 @@ fun SoundWeaveNavHost(vm: PlayerViewModel = viewModel()) {
 
     LaunchedEffect(Unit) {
         vm.connectToService()
-        vm.scanLibrary()
+        vm.loadLibrary()
     }
 
     Scaffold(
@@ -124,7 +124,11 @@ fun SoundWeaveNavHost(vm: PlayerViewModel = viewModel()) {
                         }
                     }
                 }
+                is ScanState.Idle -> {}
                 else -> {
+                    if (scanState is ScanState.BackgroundSync) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
                     NavHost(navController, startDestination = "artists") {
                         composable("artists") {
                             ArtistsScreen(vm) { artist ->
