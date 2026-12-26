@@ -176,7 +176,30 @@ fun SoundWeaveNavHost(vm: PlayerViewModel = viewModel()) {
                             }
                         }
                         composable("search") {
-                            SearchScreen(vm) { track, queue -> vm.playTrack(track, queue) }
+                            SearchScreen(
+                                vm,
+                                onArtistClick = { artist ->
+                                    navController.navigate("artist/${java.net.URLEncoder.encode(artist, "UTF-8")}")
+                                },
+                                onAlbumClick = { album ->
+                                    navController.navigate("album/${java.net.URLEncoder.encode(album, "UTF-8")}")
+                                },
+                            ) { track, queue -> vm.playTrack(track, queue) }
+                        }
+                        composable(
+                            "album/{name}",
+                            arguments = listOf(navArgument("name") { type = NavType.StringType }),
+                        ) { entry ->
+                            val name = java.net.URLDecoder.decode(
+                                entry.arguments?.getString("name") ?: "", "UTF-8",
+                            )
+                            AlbumDetailScreen(name, vm, onBack = { navController.popBackStack() },
+                                onArtistClick = { artist ->
+                                    navController.navigate("artist/${java.net.URLEncoder.encode(artist, "UTF-8")}")
+                                },
+                            ) { track, queue ->
+                                vm.playTrack(track, queue)
+                            }
                         }
                         composable("now_playing") {
                             NowPlayingScreen(vm, onBack = { navController.popBackStack() })

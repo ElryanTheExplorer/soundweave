@@ -109,13 +109,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun playTrack(track: Track, queue: List<Track> = emptyList()) {
         val c = controller ?: return
-        val items = if (queue.isNotEmpty()) {
-            queue.map { it.toMediaItem() }
-        } else {
-            listOf(track.toMediaItem())
-        }
-        PlaybackService.engine?.let { /* inform service of user queue size */ }
-        c.setMediaItems(items, items.indexOfFirst { it.mediaId == track.uri }.coerceAtLeast(0), 0)
+        c.clearMediaItems()
+        c.addMediaItem(track.toMediaItem())
         c.prepare()
         c.play()
         _currentTrack.value = track
@@ -158,6 +153,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun tracksInPlaylist(id: String) = db.playlistDao().tracksInPlaylist(id)
 
     suspend fun search(q: String) = db.trackDao().search(q)
+    suspend fun searchArtists(q: String) = db.trackDao().searchArtists(q)
+    suspend fun searchAlbums(q: String) = db.trackDao().searchAlbums(q)
 
     private fun updateCurrentTrack() {
         val item = controller?.currentMediaItem ?: return
