@@ -6,3 +6,6 @@ soundweave.db
 .env
 venv/
 .venv/
+
+# Personal listening data (GDPR export, never commit)
+android-seed/

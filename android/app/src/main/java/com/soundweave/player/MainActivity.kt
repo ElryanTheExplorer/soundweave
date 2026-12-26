@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
@@ -79,7 +80,8 @@ fun SoundWeaveNavHost(vm: PlayerViewModel = viewModel()) {
                     isPlaying = isPlaying,
                     onPlayPause = vm::playPause,
                     onNext = vm::next,
-                    onClick = { /* TODO: full now playing screen */ },
+                    onLike = vm::likeCurrentTrack,
+                    onClick = { navController.navigate("now_playing") { launchSingleTop = true } },
                 )
                 NavigationBar {
                     val current = navController.currentBackStackEntryAsState().value
@@ -108,6 +110,12 @@ fun SoundWeaveNavHost(vm: PlayerViewModel = viewModel()) {
                         onClick = { navController.navigate("search") { launchSingleTop = true } },
                         icon = { Icon(Icons.Default.Search, "Search") },
                         label = { Text("Search") },
+                    )
+                    NavigationBarItem(
+                        selected = route == "settings",
+                        onClick = { navController.navigate("settings") { launchSingleTop = true } },
+                        icon = { Icon(Icons.Default.Settings, "Engine") },
+                        label = { Text("Engine") },
                     )
                 }
             }
@@ -169,6 +177,12 @@ fun SoundWeaveNavHost(vm: PlayerViewModel = viewModel()) {
                         }
                         composable("search") {
                             SearchScreen(vm) { track, queue -> vm.playTrack(track, queue) }
+                        }
+                        composable("now_playing") {
+                            NowPlayingScreen(vm, onBack = { navController.popBackStack() })
+                        }
+                        composable("settings") {
+                            SettingsScreen(onBack = { navController.popBackStack() })
                         }
                     }
                 }
